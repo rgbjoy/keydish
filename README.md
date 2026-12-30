@@ -2,13 +2,17 @@
 
 A native SwiftUI app and command-line tool for sharing credentials with trusted programs on a Mac. Add a secret once. Let agents ask for it by name, run a command with it once, or use it within limits you choose. The app uses the local login Keychain. It has no account, server, background listener or network proxy.
 
-This is a local developer build for Apple silicon Macs running macOS 15 or later. See the [product notes](PRODUCT.md) for the intended audience, comparable tools and release work.
+This independent project is for Apple silicon Macs running macOS 15 or later. See the [product notes](PRODUCT.md) for comparisons with other tools, including Infisical's separate Agent Vault project.
+
+**Developer preview.** The code has not had an independent security audit. An authorized program receives the actual credential and can save or transmit it. Start with disposable test data and read [what the controls protect](#what-the-controls-protect) before granting access.
 
 ## Build and install
 
-Install Xcode and Python 3. From the project root, run the following commands.
+Install Xcode and Python 3, then clone the repository and build the app locally.
 
 ```sh
+git clone https://github.com/rgbjoy/swift-agentvault.git
+cd swift-agentvault
 ./build.sh
 ./Tests/test.sh
 ./install.sh
@@ -62,3 +66,13 @@ The app and CLI share one executable. The protected Keychain payload contains th
 **A permitted program receives the real credential.** It can copy, transmit or log it. Output filtering masks exact supplied strings in standard output and error. It cannot reliably mask transformed or partial data. Environment variables can reach descendants. The app cannot verify whether a human, Codex or another process started a command. A project folder or executable check does not sandbox the process, pin scripts, constrain arguments, or limit the remote account's privileges. Avoid untrusted programs, shells, hooks and writable tools. Use a narrowly scoped, revocable token. Keep personal account passwords and recovery keys in a personal password manager.
 
 The app enforces these rules within its own interface and CLI. It cannot prevent a user with sufficient Keychain access from managing items separately. Deleting a local entry does not revoke the provider's credential. Preserve a secure recovery copy of irreplaceable keys.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Include your macOS version and steps to reproduce the issue with fictional data. For code changes, run `./build.sh` and `./Tests/test.sh` and describe any manual checks in your pull request.
+
+If a bug could expose a credential or bypass a permission, follow the [private reporting instructions](SECURITY.md).
+
+## License
+
+Agent Vault is available under the [MIT License](LICENSE).
