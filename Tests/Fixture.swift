@@ -56,6 +56,14 @@ enum Fixture {
         #if KEYDISH_CLIPBOARD_TESTS
         case "clipboard-tests":
             try clipboardTests()
+        case "entry-details-tests":
+            try entryDetailsTests()
+        case "activity-tests":
+            try ActivityTests.run()
+        #endif
+        #if KEYDISH_AUTOMATIC_TESTS
+        case "automatic-tests":
+            try automaticTests()
         #endif
         case "recovery-tests":
             try recoveryTests()

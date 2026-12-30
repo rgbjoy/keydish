@@ -34,7 +34,7 @@ enum LocalKeys {
         return try privateKey(credential).signature(for: message)
     }
 
-    @MainActor static func perform(_ name: String, project: Project, sign: Bool, interactive: Bool) throws {
+    @MainActor static func perform(_ name: String, project: Project, sign: Bool, interactive: Bool) throws -> UUID {
         let prefs = try KeychainStore.preferences()
         try prefs.requireActive()
         let entry = try KeychainStore.entry(name, project: project, forAgent: true)
@@ -46,7 +46,7 @@ enum LocalKeys {
                 return try KeychainStore.publicKey(entry)
             }
             print(data.base64EncodedString())
-            return
+            return entry.activityID
         }
 
         // Pre-4.1 keys could be silent. Only the owner can reissue those
@@ -72,5 +72,6 @@ enum LocalKeys {
             return try self.signature(for: message, using: credential)
         }
         print(signature.base64EncodedString())
+        return entry.activityID
     }
 }

@@ -87,7 +87,14 @@ with tempfile.TemporaryDirectory() as folder:
     cli("run", *args, status=6)
     fixture("remember", "session", *args)
     cli("check", *args)
+    before_launch = json.loads(fixture("activity"))
+    cli("check", *args)
+    assert json.loads(fixture("activity")) == before_launch
     cli("run", *args)
+    launched = json.loads(fixture("activity"))[0]
+    assert launched["automatic"] and launched["entryID"]
+    assert launched["action"] == "Run" and launched["result"] == "Launched"
+    assert any(e.get("entryID") == launched["entryID"] and e["action"] == "Generate" for e in before_launch)
     # Launch from another live parent. The original Python process remains alive.
     another = subprocess.run([sys.executable, "-c",
         "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)",
@@ -162,7 +169,9 @@ with tempfile.TemporaryDirectory() as folder:
     assert b"synthetic-argument" not in history and b"offline-signature-test" not in history
     events = json.loads(history)
     assert 0 < len(events) <= 50
-    assert all(set(e) == {"action","date","id","name","program","project","result"} for e in events)
+    public_fields = {"action","date","id","name","program","project","result"}
+    assert all(public_fields <= set(e) <= public_fields | {"entryID", "automatic"} for e in events)
+    assert all("automatic" not in e or (e["action"] == "Run" and e["result"] == "Launched") for e in events)
     assert {"Allowed", "Launched", "Blocked", "Needs approval"} <= {e["result"] for e in events}
     assert any(e["action"] == "Sign" and e["result"] == "Needs approval" for e in events)
     assert not any(e["action"] == "Sign" and e["result"] == "Allowed" for e in events)

@@ -16,7 +16,9 @@ If you already use a locally signed copy, keep it available and read the [recove
 
 Closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Access**.
 
-Click the gear or press **⌘,** to open **Settings**. Open **Activity** from the window or the menu bar to review requests by program, project, key name and result.
+The menu bar key and matching vault row briefly turn blue when a command starts with a key, a signature is made or a secret is revealed or copied. Use **Pause Access** directly in the menu bar, even with the window closed. **Resume Access** requires authentication.
+
+Click the gear or press **⌘,** to open **Settings**. You can disable the menu bar highlight or opt into Mac notifications when a command uses keys without prompting. Keydish must be running to show these alerts. Notifications omit key names, project paths and programs.
 
 In the official app, choose **Keydish → Purchase Code…** and paste the code from your email. Open **Settings → Updates** to check manually or turn **Automatically Check for Updates** on or off. You can also find these controls under the key icon in the menu bar. On the second launch, Sparkle offers automatic checks and optional automatic installation.
 
@@ -37,6 +39,16 @@ Use a real executable you trust. Generation stores 32 random bytes as Base64 and
 
 The CLI automatically uses the nearest folder containing a `.git` directory or file. Outside Git, it uses the exact current folder. Run `keydish doctor` to see the scope. Names are independent between projects. Use `keydish --global list` for shared entries. There is no fallback to global credentials. Renames, moves and fresh checkouts can change the project identity. The app still shows the original entries.
 
+## Organize keys
+
+Expand or collapse each project in the vault. Searching names or projects expands matching groups. Use an entry’s **•••** menu for these actions.
+
+- **Copy Key Name** copies the name for use in commands. Clicking the name itself copies the value according to its reveal rules.
+- **Rename** changes the name a command must use. **Move to Project** moves a key to a different project or Global. To reconnect a project after a folder move, choose the new folder. Adjust any working folder restriction separately in Permissions. Update scripts that used the old name or location.
+- **Notes & Reminder** stores a short note visible without unlocking. Keep secrets out of notes. Choose a rotation date to mark a key in **Rotation due** and schedule a local reminder at 9 AM if notifications are allowed. Rotate the credential at its provider and use **Replace** to update Keydish. Set or clear the next date yourself.
+
+Renaming, moving and saving details require owner authentication. They forget the remembered command, preserve deadlines and spent uses, and keep the original key material. A name already in use at the destination blocks the change.
+
 For existing values, use the app or direct private input. Keep credentials out of arguments, chat and project files.
 
 ```sh
@@ -51,6 +63,8 @@ keydish --global run --user LOGIN=account --env PASSWORD=account -- /path/to/tru
 Project secrets start in **Trusted command** mode. Approve once or choose **Remember & Run**. For up to 15 minutes, the same direct parent process can repeat the exact executable, arguments, project, working directory and bindings. Repeats never extend the deadline. Closing that shell, switching to a new parent, changing the command, or reaching the deadline requires approval again. A tool that starts a new shell for each request may need approval each time. If Keydish cannot identify a live parent, only one-time approval is available.
 
 The **Remembered** filter shows saved commands, including ended approvals. Open the entry's permissions to inspect the program, folder, parent PID, argument and variable counts, input method and cutoff. Argument contents are omitted. Choose **Forget Command** on the entry and authenticate. Keydish checks the saved permissions before showing **Needs approval**. No separate save is needed. Each entry remembers one command. Replacing a value or username forgets it too. Existing time limits and spent uses stay in effect.
+
+Choose **Automatic access** to review keys with an active remembered command, an unspent run, a running timer or unattended access. Program and folder limits still apply. **Revoke All** asks for authentication and covers all projects, including keys hidden by search. It forgets active remembered commands and switches other active automatic entries to **App only**. It leaves defaults and running programs alone. If a change fails, check the remaining entries. Successful revocations stay in effect.
 
 Every mode starts with a minimal environment. Only explicit bindings are added. The program gets closed standard input unless you select a secret for it. Prefer standard input when possible.
 
@@ -75,6 +89,8 @@ One run, Time limit and Unattended are available to any process running as you w
 **Blocked entries** stay isolated. Choose **Review → Repair** and authenticate to restore permissions from a verifiable protected copy. Repair does not reset grants. See [recovery and changing Macs](docs/RECOVERY.md) before relying on a credential.
 
 **Activity** shows up to 50 recent events including settings, pause and permission changes. “Launched” means a tool started. History omits values, arguments, input and output. Use nonsecret labels. The short project ID distinguishes same-named folders. This is a best-effort history.
+
+Search Activity by program, project, key name or result. Search for **automatic** to see launches without a prompt. Choose **View Activity** on a key or click its last use to see matching events. The last use comes from the retained history. New events follow the key through renames and moves. Older launches without a stable key ID remain in the main history.
 
 For automation put `--no-prompt` before the command. Status 4 means unavailable, 5 blocked and 6 approval required. After launch the program supplies the exit status. `check` previews without launching or spending a grant. Run `keydish --help` for more commands.
 

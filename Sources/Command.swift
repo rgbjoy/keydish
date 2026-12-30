@@ -123,6 +123,7 @@ enum Command {
                     try KeychainStore.remove(entry)
                 }
                 KeychainStore.notify()
+                return entry.activityID
             }
         case "run", "check":
             return try Invocation(Array(args.dropFirst()), project: project).run(interactive: interactive, checkOnly: args.first == "check")
@@ -131,7 +132,7 @@ enum Command {
         return 0
     }
 
-    @MainActor private static func write(_ args: [String], project: Project, interactive: Bool) throws {
+    @MainActor private static func write(_ args: [String], project: Project, interactive: Bool) throws -> UUID {
         let name = args[1], replacing = args[0] == "replace", generating = args[0] == "generate"
         let signing = generating && args.count > 2 && args[2] == "--signing"
         let start = generating && !signing ? 2 : 3
@@ -177,16 +178,17 @@ enum Command {
                              detail: "\(signing ? "Signing key" : "Local command") · \(policy.use.label)\nProject  " + String(reflecting: project.description),
                              interactive: interactive)
         defer { consent.context?.invalidate() }
-        try KeychainStore.locked {
+        let saved = try KeychainStore.locked {
             try project.recheck()
             guard prefs == (try KeychainStore.preferences()) else { throw KeychainStore.conflict }
             if let prior, keepUsername { username = try KeychainStore.load(prior, context: consent.context).username }
             let item = try secret.map { try Credential(username: username, value: $0) } ?? LocalKeys.generate(signing: signing)
-            try KeychainStore.save(name, item, replacing ? policy : policy.issued(), replacing: prior, project: project)
+            return try KeychainStore.save(name, item, replacing ? policy : policy.issued(), replacing: prior, project: project)
         }
         KeychainStore.notify()
         if prior?.permissions.trusted != nil { print("Replaced. The next command requires approval.") }
         else { print(replacing ? "Replaced." : generating ? "Generated \(name)." : "Saved.") }
+        return saved.activityID
     }
 
     @MainActor static func main(_ arguments: [String]) -> Never {

@@ -60,6 +60,25 @@ import AppKit
                   settings.keyEquivalent == ",", settings.keyEquivalentModifierMask.contains(.command) else { exit(1) }
             await checkAbout(appMenu)
             guard hasVault() else { exit(1) }
+            let sample: Entry
+            do {
+                let value = try Credential(username: nil, value: "disposable-private-value")
+                var policy = Permissions(use: .always)
+                policy.reveal = .deny
+                sample = try KeychainStore.locked {
+                    try KeychainStore.save("disposable-key", value, policy, project: .global)
+                }
+                KeychainStore.notify()
+            } catch { exit(1) }
+            display.copyName(sample)
+            guard board.string(forType: .string) == sample.name, display.visible == nil,
+                  let preferences = try? KeychainStore.preferences(),
+                  VaultFilter.automatic.includes(sample, preferences: preferences, at: Date()) else { exit(1) }
+            let today = Date()
+            guard let trigger = RotationReminders.triggerDate(for: today),
+                  Calendar.current.component(.hour, from: trigger) == 9,
+                  Calendar.current.isDate(trigger, inSameDayAs: today) else { exit(1) }
+            print("Verified Copy Key Name with Reveal disabled, automatic filter and reminder time.")
             do { try display.clipboard.write("disposable") } catch { exit(1) }
             guard board.string(forType: .string) == "disposable" else { exit(1) }
             window.performClose(nil)
@@ -68,6 +87,22 @@ import AppKit
             }
             guard board.string(forType: .string) == nil else { exit(1) }
             board.releaseGlobally()
+            Activity.record("Run", name: sample.name, project: sample.project, program: "test",
+                            entryID: sample.activityID, automatic: true)
+            await waitFor("successful use while closed") {
+                app.recentlyUsed.contains(sample.activityID) && item.button?.image?.isTemplate == false
+            }
+            await waitFor("menu indicator reset") { app.recentlyUsed.isEmpty && item.button?.image?.isTemplate == true }
+            menu.update()
+            await waitFor("pause in menu bar") { menu.item(withTitle: "Pause Access")?.isEnabled == true }
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Pause Access"))
+            await waitFor("paused in menu bar") {
+                menu.update()
+                return app.paused == true && menu.item(withTitle: "Resume Access") != nil
+            }
+            guard !window.isVisible, let paused = try? KeychainStore.preferences(), paused.paused,
+                  !VaultFilter.automatic.includes(sample, preferences: paused, at: Date()) else { exit(1) }
+            print("Verified the use indicator, expiration and menu bar Pause Access with the vault closed.")
             try? await Task.sleep(for: .milliseconds(350))
             await checkAbout(menu)
             guard !window.isVisible && NSApp.activationPolicy() == .accessory else { exit(1) }

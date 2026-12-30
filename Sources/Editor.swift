@@ -202,7 +202,7 @@ struct Editor: View {
                 let context = try await entry?.permissions.admin.authorizedContext(
                     "Replace \(label) in \(project.displayPath)?")
                 defer { context?.invalidate() }
-                try KeychainStore.locked {
+                let saved = try KeychainStore.locked {
                     var user: String?
                     if isLogin {
                         if let entry, username.isEmpty { user = try KeychainStore.load(entry, context: context).username }
@@ -214,16 +214,16 @@ struct Editor: View {
                     }
                     let item = try signing || generate ? LocalKeys.generate(signing: signing) :
                         Credential(username: user, value: imported ?? value)
-                    try KeychainStore.save(label, item, entry?.permissions ?? rules.issued(), replacing: entry, project: project)
+                    return try KeychainStore.save(label, item, entry?.permissions ?? rules.issued(), replacing: entry, project: project)
                 }
                 Activity.record(entry != nil ? "Replace" : signing || generate ? "Generate" : "Add",
-                                name: label, project: project)
+                                name: label, project: project, entryID: saved.activityID)
                 KeychainStore.notify()
                 value = ""; imported = nil; username = ""
                 finished()
             } catch {
                 Activity.record(entry != nil ? "Replace" : signing || generate ? "Generate" : "Add",
-                                name: label, project: project, error: error)
+                                name: label, project: project, entryID: entry?.activityID, error: error)
                 self.error = error.localizedDescription
             }
         }

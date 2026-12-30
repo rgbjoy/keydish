@@ -92,6 +92,7 @@ struct PermissionEditor: View {
     @State private var confirmAccess = false
     @State private var saving = false
     @State private var error: String?
+    @AppStorage("highlightMenuKey") private var highlightMenuKey = true
 
     init(title: String, original: Permissions, isLogin: Bool, draft: Bool = false,
          settings: Preferences? = nil, signing: Bool = false, revision: UUID? = nil,
@@ -170,6 +171,12 @@ struct PermissionEditor: View {
             }.padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 12)
             Form {
                 if isTemplate {
+                    Section("Activity") {
+                        Toggle("Highlight the menu bar key when used", isOn: $highlightMenuKey)
+                        AccessNotificationToggle()
+                        Text("Activity settings take effect immediately.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Section("What commands can create") {
                         GatePicker(title: "Generate locally", selection: $settings.generate)
                         GatePicker(title: "Store an existing value", selection: $settings.create)

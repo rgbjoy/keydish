@@ -224,15 +224,24 @@ struct Invocation {
 
     @MainActor func run(interactive: Bool, checkOnly: Bool) throws -> Int32 {
         var tool = URL(fileURLWithPath: command[0]).lastPathComponent
-        func record(_ error: Error? = nil) {
-            for name in names { Activity.record("Run", name: name, project: project, program: tool, error: error) }
-        }
+        var request: Plan?
         do {
             let before = try plan()
+            request = before
             tool = URL(fileURLWithPath: before.path).lastPathComponent
-            return try launch(before, interactive: interactive, checkOnly: checkOnly) { record() }
+            return try launch(before, interactive: interactive, checkOnly: checkOnly) {
+                for entry in before.entries {
+                    Activity.record("Run", name: entry.name, project: project, program: tool,
+                                    entryID: entry.activityID, automatic: before.gate == .allow)
+                }
+            }
         } catch {
-            if !checkOnly { record(error) }
+            if !checkOnly {
+                for name in names {
+                    let id = request?.entries.first { $0.name == name }?.activityID
+                    Activity.record("Run", name: name, project: project, program: tool, entryID: id, error: error)
+                }
+            }
             throw error
         }
     }

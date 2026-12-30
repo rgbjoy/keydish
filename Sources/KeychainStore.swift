@@ -42,9 +42,33 @@ struct Entry: Identifiable, Equatable, Codable {
     let publicKey: Data?
     var permissions: Permissions
     var revision = UUID()
+    // Older entries already have a unique revision. Carry that identity over
+    // on the first rewrite, even when the project and Keychain account change.
+    var historyID: UUID?
+    var activityID: UUID { historyID ?? revision }
+    var note: String?
+    var rotationDate: Date?
     var id: String { project.account(name) }
     var kind: String { signing ? "Signing key" : isLogin ? "Login" : "Secret" }
     var icon: String { signing ? "signature" : isLogin ? "person.crop.circle" : "key" }
+
+    static let noteLimit = 512
+    static func validNote(_ value: String) -> Bool {
+        value.utf8.count <= noteLimit && value.unicodeScalars.allSatisfy {
+            $0 == "\n" || !CharacterSet.controlCharacters.contains($0)
+        }
+    }
+
+    func rotationDue(at now: Date) -> Bool {
+        guard let rotationDate else { return false }
+        return Calendar.current.compare(rotationDate, to: now, toGranularity: .day) != .orderedDescending
+    }
+}
+
+enum EntryChange {
+    case rename(String)
+    case move(Project)
+    case details(note: String?, rotationDate: Date?)
 }
 
 // Never use a damaged record's project path or Keychain label in an alert.
@@ -83,6 +107,7 @@ enum KeychainStore {
 
     // Serialize the final check, grant consumption and launch across app and CLI
     // processes. Never hold this lock during authentication or the child's run.
+    @discardableResult
     static func locked<T>(_ work: () throws -> T) throws -> T {
         guard let home = getpwuid(getuid())?.pointee.pw_dir else { throw denied("Home folder unavailable.") }
         let dir = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Application Support/com.rgbjoy.keydish")
@@ -249,6 +274,7 @@ enum KeychainStore {
     private static func decode(_ raw: Data?, account: String) -> Entry? {
         guard let raw, let entry = try? JSONDecoder().decode(Entry.self, from: raw),
               isValid(entry.name), account.utf8.elementsEqual(entry.id.utf8),
+              entry.note.map(Entry.validNote) != false,
               entry.signing ? entry.publicKey?.count == 32 && !entry.isLogin : entry.publicKey == nil,
               entry.isLogin || entry.permissions.delivery != .username,
               (try? entry.permissions.validate(signing: entry.signing)) != nil else { return nil }
@@ -265,7 +291,7 @@ enum KeychainStore {
                   scope.parent.seconds > 0, scope.parent.microseconds < 1_000_000,
                   p.trusted?.issuedAt != nil, p.trusted?.startTicks != nil else { return nil }
         } else if p.trusted?.issuedAt != nil || p.trusted?.startTicks != nil { return nil }
-        for date in [p.deadline, p.trusted?.issuedAt].compactMap({ $0 }) {
+        for date in [p.deadline, p.trusted?.issuedAt, entry.rotationDate].compactMap({ $0 }) {
             guard (Date.distantPast...Date.distantFuture).contains(date) else { return nil }
         }
         return entry
@@ -398,9 +424,57 @@ enum KeychainStore {
         notify()
     }
 
+    // The app authenticates the owner for this exact change. A missing source
+    // folder is expected when reconnecting a project after a move.
+    static func change(_ prior: Entry, _ change: EntryChange, context: LAContext) throws -> Entry {
+        var name = prior.name, scope = prior.project
+        var note = prior.note, date = prior.rotationDate
+        switch change {
+        case .rename(let newName):
+            try validate(newName)
+            name = newName
+        case .move(let destination):
+            scope = destination
+        case .details(let text, let reminder):
+            guard text.map(Entry.validNote) != false else { throw KeydishError("Check the length and contents of the note.") }
+            if let reminder, !(Date.distantPast...Date.distantFuture).contains(reminder) {
+                throw KeydishError("Choose a valid reminder date.")
+            }
+            note = text
+            date = reminder
+        }
+        guard name != prior.name || scope != prior.project || note != prior.note || date != prior.rotationDate else {
+            throw KeydishError("No changes to save.")
+        }
+        let saved = try locked {
+            let target = scope.account(name)
+            if target != prior.id, try exists(target) {
+                throw KeydishError("That name is already in use in this project.", status: 3)
+            }
+            let credential = try load(prior, context: context)
+            let updated = try write(name, credential, prior.permissions, replacing: prior, scope: scope,
+                                    note: note, rotationDate: date)
+            let confirmed = try entry(name, project: scope)
+            guard confirmed == updated else { throw conflict }
+            try checkCurrent(confirmed)
+            return confirmed
+        }
+        notify()
+        return saved
+    }
+
     // Writers hold locked() and verify the previous snapshot immediately before writing.
+    @discardableResult
     static func save(_ name: String, _ credential: Credential, _ requested: Permissions, replacing prior: Entry? = nil,
-                     project: Project? = nil, remembering: CommandGrant? = nil) throws {
+                     project: Project? = nil, remembering: CommandGrant? = nil) throws -> Entry {
+        guard let scope = prior?.project ?? project, project == nil || project == scope,
+              prior == nil || prior?.name == name else { throw conflict }
+        return try write(name, credential, requested, replacing: prior, scope: scope,
+                         note: prior?.note, rotationDate: prior?.rotationDate, remembering: remembering)
+    }
+
+    private static func write(_ name: String, _ credential: Credential, _ requested: Permissions, replacing prior: Entry?,
+                              scope: Project, note: String?, rotationDate: Date?, remembering: CommandGrant? = nil) throws -> Entry {
         try validate(name)
         // Every write revokes prior consent. Only a fresh Remember & Run may supply a grant.
         var permissions = requested
@@ -413,9 +487,8 @@ enum KeychainStore {
                 throw denied("Signing keys require owner approval for signing and removal.")
             }
         }
-        guard let scope = prior?.project ?? project, project == nil || project == scope else { throw conflict }
         if let prior {
-            guard prior.name == name, prior.signing == credential.signing else { throw conflict }
+            guard prior.signing == credential.signing else { throw conflict }
             if credential.signing {
                 guard try LocalKeys.publicKey(for: credential) == prior.publicKey else {
                     throw denied("Signing keys cannot be replaced.")
@@ -425,12 +498,12 @@ enum KeychainStore {
         }
         let entry = Entry(name: name, project: scope, isLogin: credential.username != nil,
                           signing: credential.signing, publicKey: try LocalKeys.publicKey(for: credential),
-                          permissions: permissions)
+                          permissions: permissions, historyID: prior?.activityID, note: note, rotationDate: rotationDate)
         let metadata = try JSONEncoder().encode(entry)
         let box = try ProtectedValue(credential, metadata: metadata, gate: permissions.readGate)
-        let request = try query(entry.id)
+        let request = try query(prior?.id ?? entry.id)
         guard entry.isLogin || permissions.delivery != .username else { throw denied("Username access requires a login.") }
-        let attributes: [String: Any] = [
+        var attributes: [String: Any] = [
             kSecAttrLabel as String: "Keydish · \(scope.label) · \(name)",
             kSecAttrDescription as String: "Keydish \(entry.kind.lowercased())",
             kSecAttrGeneric as String: metadata,
@@ -438,11 +511,18 @@ enum KeychainStore {
         ]
         let prefs = try preferences()
         if !prefs.initialized { try writePreferences(prefs, updating: false) }
-        if prior != nil {
+        if let prior {
+            if scope != prior.project, scope != .global {
+                guard let root = scope.root, try Project.at(root) == scope else { throw conflict }
+            }
+            // Change the account and authenticated value in a single update.
+            // A duplicate must leave both the old and destination items intact.
+            if prior.id != entry.id { attributes[kSecAttrAccount as String] = entry.id }
             try check(SecItemUpdate(request as CFDictionary, attributes as CFDictionary))
         } else {
             try check(SecItemAdd(request.merging(attributes) { _, new in new } as CFDictionary, nil))
         }
+        return entry
     }
 
     static func remove(_ entry: Entry) throws {

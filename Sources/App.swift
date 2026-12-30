@@ -33,6 +33,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     private(set) weak var vaultWindow: NSWindow?
     private(set) weak var display: Display?
     private var openWindow: OpenWindowAction?
+    private let monitor = ActivityMonitor()
+    private var endUse: [UUID: Task<Void, Never>] = [:]
+    @Published private(set) var recentlyUsed: Set<UUID> = []
+    @Published private(set) var paused: Bool?
+    @Published private(set) var changingPause = false
+
+    func refreshPause() {
+        let next = try? KeychainStore.preferences().paused
+        if next != paused { paused = next }
+    }
+
+    func changePause(from paused: Bool) {
+        guard !changingPause else { return }
+        changingPause = true
+        display?.cancel()
+        let action = paused ? "Resume" : "Pause"
+        Task { @MainActor in
+            defer { refreshPause(); changingPause = false }
+            do {
+                let previous = try KeychainStore.preferences()
+                guard previous.paused == paused else { throw KeychainStore.conflict }
+                if paused { try await previous.admin.authorize("Resume local command access to Keydish?") }
+                var next = previous
+                next.paused = !paused
+                try KeychainStore.configure(next, from: previous)
+                Activity.record(action, name: "access", project: .global)
+            } catch {
+                Activity.record(action, name: "access", project: .global, error: error)
+                showVault()
+                display?.error = error.localizedDescription
+            }
+        }
+    }
+
+    func highlight(_ events: [Activity]) {
+        let uses = Set(events.filter(\.isUse).compactMap(\.entryID))
+        guard !uses.isEmpty else { return }
+        recentlyUsed.formUnion(uses)
+        if UserDefaults.standard.object(forKey: KeydishBrand.menuIndicator) as? Bool != false {
+            statusItem?.button?.image = KeydishBrand.menuKey(active: true)
+        }
+        for id in uses {
+            endUse[id]?.cancel()
+            endUse[id] = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self else { return }
+                recentlyUsed.remove(id)
+                endUse[id] = nil
+                if recentlyUsed.isEmpty { statusItem?.button?.image = KeydishBrand.menuKey(active: false) }
+            }
+        }
+    }
 
     #if KEYDISH_UPDATES && !KEYDISH_TESTS
     private(set) lazy var updates = KeydishUpdates()
@@ -46,10 +98,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         NSApp.activate()
         #if !KEYDISH_OWNER_CHECK || KEYDISH_WINDOW_TESTS
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "key.horizontal.fill", accessibilityDescription: "Keydish")
+        item.button?.image = KeydishBrand.menuKey(active: false)
         item.button?.toolTip = "Keydish"
+        refreshPause()
         item.menu = NSHostingMenu(rootView: statusMenu)
         statusItem = item
+        monitor.start { [weak self] events in self?.highlight(events) }
         #endif
         #if KEYDISH_UPDATES && !KEYDISH_TESTS
         updates.onReminder = { [weak self] pending in
@@ -65,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     @ViewBuilder private var statusMenu: some View {
         Button("Open Keydish", action: showVault)
+        MenuPauseButton(app: self)
         Button("Activity…", systemImage: "clock.arrow.circlepath") { self.present(.activity) }
         Button("Settings…", systemImage: "gearshape") { self.present(.settings) }
             .keyboardShortcut(",")
@@ -201,6 +256,7 @@ final class Display: ObservableObject {
     @Published private(set) var authenticating = false
     @Published var error: String?
     @Published private(set) var copied: (revision: UUID, username: Bool)?
+    @Published private(set) var copiedName: UUID?
     #if KEYDISH_WINDOW_TESTS
     let clipboard = TimedClipboard(board: WindowTests.board)
     #else
@@ -228,6 +284,22 @@ final class Display: ObservableObject {
         clipboard.clear()
         feedback?.cancel()
         copied = nil
+        copiedName = nil
+    }
+
+    func copyName(_ entry: Entry) {
+        cancel()
+        do {
+            try KeychainStore.checkCurrent(entry)
+            try clipboard.write(entry.name)
+            copied = nil
+            copiedName = entry.revision
+            feedback?.cancel()
+            feedback = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                self?.copiedName = nil
+            }
+        } catch { self.error = error.localizedDescription }
     }
 
     func copy(_ entry: Entry, username: Bool = false) {
@@ -247,13 +319,14 @@ final class Display: ObservableObject {
             didCopy(entry, username: username)
         } catch {
             hide()
-            Activity.record("Copy", name: entry.name, project: entry.project, error: error)
+            Activity.record("Copy", name: entry.name, project: entry.project, entryID: entry.activityID, error: error)
             self.error = error.localizedDescription
         }
     }
 
     private func didCopy(_ entry: Entry, username: Bool = false) {
-        Activity.record(entry.signing ? "Copy public key" : "Copy", name: entry.name, project: entry.project)
+        copiedName = nil
+        Activity.record(entry.signing ? "Copy public key" : "Copy", name: entry.name, project: entry.project, entryID: entry.activityID)
         copied = (entry.revision, username)
         feedback?.cancel()
         feedback = Task { [weak self] in
@@ -274,7 +347,7 @@ final class Display: ObservableObject {
         let context: LAContext
         do { context = try entry.permissions.revealGate.context() }
         catch {
-            Activity.record(action, name: entry.name, project: entry.project, error: error)
+            Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID, error: error)
             self.error = error.localizedDescription
             return
         }
@@ -300,18 +373,18 @@ final class Display: ObservableObject {
                     return
                 }
                 visible = value
-                Activity.record(action, name: entry.name, project: entry.project)
+                Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID)
                 timeout = Task { @MainActor [weak self, expires = value.expires] in
                     do { try await Task.sleep(until: expires, clock: .continuous) } catch { return }
                     self?.hide()
                 }
             } catch let failure as LAError {
-                Activity.record(action, name: entry.name, project: entry.project, error: failure)
+                Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID, error: failure)
                 if attempt === context && ![.userCancel, .appCancel, .systemCancel].contains(failure.code) {
                     self.error = "Authentication failed. The value is still hidden."
                 }
             } catch {
-                Activity.record(action, name: entry.name, project: entry.project, error: error)
+                Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID, error: error)
                 if attempt === context { self.error = error.localizedDescription }
             }
         }
@@ -324,7 +397,13 @@ struct KeydishView: View {
     @State private var entries: [Entry] = []
     @State private var damaged: [DamagedEntry] = []
     @State private var showingRepairs = false
-    @State private var rememberedOnly = false
+    @State private var filter = VaultFilter.all
+    @State private var collapsed = Set<Project>()
+    @State private var details: DetailRequest?
+    @State private var history: Entry?
+    @State private var events: [Activity] = []
+    @State private var revokeRequest: [Entry]?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var edit: EditRequest?
     @State private var deleting: Entry?
@@ -334,20 +413,21 @@ struct KeydishView: View {
     @State private var ready = false
     @State private var needsRecovery = false
     @State private var activityWarning = false
-    private var filtered: [Entry] {
-        entries.filter {
-            (!rememberedOnly || $0.permissions.trusted != nil) &&
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.project.displayPath.localizedCaseInsensitiveContains(search))
-        }
+    private func refreshEvents() {
+        do { events = try KeychainStore.activity() }
+        catch { events = []; activityWarning = true }
     }
+
     private func refresh() {
+        delegate.refreshPause()
+        refreshEvents()
         do {
             preferences = try KeychainStore.preferences()
             let inventory = try KeychainStore.inventory()
             entries = inventory.entries
             damaged = inventory.damaged
             if damaged.isEmpty { showingRepairs = false }
-            if !entries.contains(where: { $0.permissions.trusted != nil }) { rememberedOnly = false }
+            RotationReminders.sync(entries)
             ready = true
             needsRecovery = false
         } catch {
@@ -425,24 +505,14 @@ struct KeydishView: View {
         edit = EditRequest(entry: nil)
     }
 
-    private func changePause() {
+    private func revokeAll(_ snapshot: [Entry]) {
         display.cancel()
         busy = true
         let previous = preferences
-        let action = previous.paused ? "Resume" : "Pause"
         Task { @MainActor in
-            defer { busy = false }
-            do {
-                if previous.paused { try await previous.admin.authorize("Resume local command access to Keydish?") }
-                var next = previous
-                next.paused.toggle()
-                try KeychainStore.configure(next, from: previous)
-                Activity.record(action, name: "access", project: .global)
-                refresh()
-            } catch {
-                Activity.record(action, name: "access", project: .global, error: error)
-                display.error = error.localizedDescription
-            }
+            defer { refresh(); busy = false }
+            do { try await AutomaticAccess.revokeAll(snapshot, preferences: previous) }
+            catch { display.error = error.localizedDescription }
         }
     }
 
@@ -453,11 +523,11 @@ struct KeydishView: View {
             do {
                 try await target.permissions.admin.authorize("Permanently remove \(target.name) from \(target.project.displayPath)?")
                 try KeychainStore.locked { try KeychainStore.remove(target) }
-                Activity.record("Remove", name: target.name, project: target.project)
+                Activity.record("Remove", name: target.name, project: target.project, entryID: target.activityID)
                 KeychainStore.notify()
                 refresh()
             } catch {
-                Activity.record("Remove", name: target.name, project: target.project, error: error)
+                Activity.record("Remove", name: target.name, project: target.project, entryID: target.activityID, error: error)
                 display.error = error.localizedDescription
             }
         }
@@ -465,12 +535,13 @@ struct KeydishView: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Button(action: changePause) {
+            Button { delegate.changePause(from: preferences.paused) } label: {
                 Label(preferences.paused ? "Resume Access" : "Pause Access",
                       systemImage: preferences.paused ? "play.circle.fill" : "pause.circle")
             }.help(preferences.paused
                 ? "Authenticate to let commands request access again. Each entry’s rules still apply."
                 : "Block new requests from agents, scripts and Terminal. Remembered approvals end. Running commands continue.")
+            .disabled(delegate.changingPause)
             if preferences.paused {
                 Text("Command access paused").foregroundStyle(.orange)
             } else {
@@ -516,9 +587,9 @@ struct KeydishView: View {
                 "\(operation) for \(entry.name) in \(entry.project.displayPath)?")
             defer { context.invalidate() }
             try KeychainStore.changePermissions(entry, to: next, context: context)
-            Activity.record(action, name: entry.name, project: entry.project)
+            Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID)
         } catch {
-            Activity.record(action, name: entry.name, project: entry.project, error: error)
+            Activity.record(action, name: entry.name, project: entry.project, entryID: entry.activityID, error: error)
             throw error
         }
     }
@@ -563,7 +634,7 @@ struct KeydishView: View {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("Search names and projects", text: $search).textFieldStyle(.plain)
-                    .onChange(of: search) { display.hide() }
+                    .onChange(of: search) { display.cancel() }
                 if !search.isEmpty {
                     Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -571,30 +642,92 @@ struct KeydishView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 7)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
-            if entries.contains(where: { $0.permissions.trusted != nil }) {
-                Toggle("Remembered", isOn: $rememberedOnly)
-                    .toggleStyle(.button)
-                    .help("Show saved commands, including ended approvals")
-                    .onChange(of: rememberedOnly) { display.cancel() }
-            }
+            Picker("Show", selection: $filter) {
+                ForEach(VaultFilter.allCases) { choice in
+                    Label(choice.rawValue, systemImage: choice.icon).tag(choice)
+                }
+            }.labelsHidden().frame(width: 168)
+             .onChange(of: filter) { display.cancel(); collapsed.removeAll() }
             Button(action: newEntry) { Label("Add Secret", systemImage: "plus") }
                 .keyboardShortcut("n").controlSize(.large).buttonStyle(.borderedProminent)
         }.padding(18)
     }
 
-    @ViewBuilder private var results: some View {
-        if filtered.isEmpty {
-            ContentUnavailableView.search(text: search)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
+    @ViewBuilder private func projectSection(_ project: Project, entries: [Entry], at now: Date) -> some View {
+        let expanded = !collapsed.contains(project) || !search.isEmpty
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                display.cancel()
+                if !collapsed.insert(project).inserted { collapsed.remove(project) }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption.bold()).frame(width: 10)
+                    Image(systemName: project == .global ? "globe" : "folder")
+                    Text(verbatim: project.label).fontWeight(.semibold).lineLimit(1)
+                    Text(String(entries.count)).foregroundStyle(.secondary)
+                    Spacer()
+                    if project != .global {
+                        Text(verbatim: project.displayPath).font(.caption).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+                    }
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(project.description)
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .disabled(!search.isEmpty)
+            if expanded {
                 VStack(spacing: 0) {
-                    ForEach(filtered) { entry in
-                        if entry.id != filtered.first?.id { Divider().padding(.leading, 14) }
-                        row(entry)
+                    ForEach(entries) { entry in
+                        if entry.id != entries.first?.id { Divider().padding(.leading, 14) }
+                        row(entry, at: now)
                     }
                 }.background(.background, in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 18).padding(.bottom, 16)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
+        }
+    }
+
+    @ViewBuilder private func results(at now: Date) -> some View {
+        let filtered = entries.filter { entry in
+            filter.includes(entry, preferences: preferences, at: now) &&
+            (search.isEmpty || entry.name.localizedCaseInsensitiveContains(search) ||
+             entry.project.displayPath.localizedCaseInsensitiveContains(search))
+        }
+        let groups = Dictionary(grouping: filtered, by: \.project)
+        let projects = groups.keys.sorted { first, second in
+            if first == .global || second == .global { return second != .global }
+            return (first.description, first.id) < (second.description, second.id)
+        }
+        if filter == .automatic {
+            HStack(spacing: 14) {
+                if preferences.paused {
+                    Text("Access is paused. Existing timers continue until they expire.")
+                } else {
+                    Text("These keys can be used without another prompt, within their limits.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Revoke All…") {
+                        display.cancel()
+                        revokeRequest = entries.filter { $0.hasAutomaticAccess(preferences: preferences) }
+                    }
+                    .disabled(!entries.contains { $0.hasAutomaticAccess(preferences: preferences, at: now) })
+                }
+            }.font(.callout).padding(.horizontal, 18).padding(.bottom, 12)
+        } else if filter == .remembered {
+            Text("Includes ended approvals. Pause Access ends all remembered approvals.")
+                .font(.callout).foregroundStyle(.secondary).padding(.bottom, 12)
+        }
+        if filtered.isEmpty {
+            if !search.isEmpty { ContentUnavailableView.search(text: search) }
+            else { ContentUnavailableView(filter.emptyMessage, systemImage: filter.icon) }
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 18) {
+                    ForEach(projects, id: \.self) { project in
+                        projectSection(project, entries: groups[project] ?? [], at: now)
+                    }
+                }.padding(.horizontal, 18).padding(.bottom, 16)
             }
         }
     }
@@ -626,11 +759,9 @@ struct KeydishView: View {
                     ContentUnavailableView("No readable entries", systemImage: "lock.trianglebadge.exclamationmark")
                 } else {
                     searchBar
-                    if rememberedOnly {
-                        Text("Pause Access ends all remembered approvals. Use Forget Command to revoke one.")
-                            .font(.callout).foregroundStyle(.secondary).padding(.bottom, 12)
+                    TimelineView(.periodic(from: .now, by: 5)) { time in
+                        results(at: time.date)
                     }
-                    results
                 }
             }
             Divider()
@@ -652,12 +783,30 @@ struct KeydishView: View {
             display.cancel()
             refresh()
         }
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Activity.changed)) { _ in refreshEvents() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: Activity.failed)) { _ in
             activityWarning = true
         }
         .sheet(item: $edit) { request in
-            Editor(entry: request.entry, preferences: preferences) { edit = nil; search = ""; refresh() }
+            Editor(entry: request.entry, preferences: preferences) {
+                edit = nil; search = ""; filter = .all; collapsed.removeAll(); refresh()
+            }
         }
+        .sheet(item: $details) { request in
+            EntryDetails(entry: request.entry, mode: request.mode) { saved in
+                details = nil
+                if saved.id != request.entry.id {
+                    filter = .all
+                    collapsed.remove(saved.project)
+                    search = ""
+                }
+                refresh()
+                if saved.rotationDate != nil, saved.rotationDate != request.entry.rotationDate {
+                    RotationReminders.sync(entries, requestPermission: true)
+                }
+            }
+        }
+        .sheet(item: $history) { entry in ActivityView(entry: entry) }
         .sheet(item: $configuring) { entry in rulesEditor(entry) }
         .sheet(item: $delegate.panel) { panel in
             switch panel {
@@ -677,6 +826,14 @@ struct KeydishView: View {
         .alert("Cannot complete request", isPresented: Binding(get: { display.error != nil }, set: { if !$0 { display.error = nil } })) {
             Button("OK") { display.error = nil }
         } message: { Text(display.error ?? "") }
+        .alert("Revoke automatic access across all projects?", isPresented: Binding(
+            get: { revokeRequest != nil }, set: { if !$0 { revokeRequest = nil } }
+        ), presenting: revokeRequest) { snapshot in
+            Button("Revoke All", role: .destructive) { revokeAll(snapshot) }
+            Button("Cancel", role: .cancel) {}
+        } message: { snapshot in
+            Text("This affects \(snapshot.count) keys, including those hidden by search. Active remembered commands will be forgotten. Other automatic keys will switch to App only. Running programs keep the values they already received.")
+        }
         .alert("Remove this entry?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
             Button("Remove", role: .destructive) {
                 remove(target)
@@ -713,13 +870,15 @@ struct KeydishView: View {
         .help(copied ? "Copied for 15 seconds" : "\(label) · \(rule) · 15 seconds")
     }
 
-    @ViewBuilder private func row(_ entry: Entry) -> some View {
+    @ViewBuilder private func row(_ entry: Entry, at now: Date) -> some View {
+        let highlighted = delegate.recentlyUsed.contains(entry.activityID)
         let shown = display.visible?.entry == entry
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: entry.icon).font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(.tint).frame(width: 34, height: 34)
-                    .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
+                    .foregroundStyle(highlighted ? Color.white : Color.secondary).frame(width: 34, height: 34)
+                    .background(highlighted ? KeydishBrand.accent : Color.secondary.opacity(0.10),
+                                in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
                     if entry.signing || entry.permissions.revealGate != .deny {
                         copyButton(entry)
@@ -729,17 +888,21 @@ struct KeydishView: View {
                             .lineLimit(1).truncationMode(.middle).help("Copy disabled for \(entry.name)")
                     }
                     let limits = entry.permissions.summary(login: entry.isLogin)
-                    let subtitle = [entry.project.displayPath, entry.signing ? "Signing key · Copies public key" : entry.kind, limits].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+                    let subtitle = [entry.signing ? "Signing key · Copies public key" : entry.kind, limits].filter { !$0.isEmpty }.joined(separator: "  ·  ")
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .help(entry.project.description + "  " + limits)
+                    if filter == .automatic, entry.permissions.trusted == nil {
+                        let program = entry.permissions.program?.path ?? "Any program"
+                        Text(verbatim: program).lineLimit(1).truncationMode(.middle)
+                            .font(.caption).help(program)
+                    }
+                    rowInfo(entry, at: now)
                 }
                 Spacer()
-                TimelineView(.periodic(from: .now, by: 15)) { time in
-                    Button { display.cancel(); configuring = entry } label: {
-                        Label(entry.permissions.state(at: time.date, revision: preferences.revision, signing: entry.signing),
-                              systemImage: entry.permissions.use.symbol)
-                    }.help("Edit command access and permissions")
-                }
+                Button { display.cancel(); configuring = entry } label: {
+                    Label(entry.permissions.state(at: now, revision: preferences.revision, signing: entry.signing),
+                          systemImage: entry.permissions.use.symbol)
+                }.help("Edit command access and permissions")
                 Button {
                     if shown { display.hide() } else { display.reveal(entry) }
                 } label: {
@@ -749,6 +912,12 @@ struct KeydishView: View {
                 }.disabled(display.authenticating || entry.permissions.reveal == .deny)
                     .help("Reveal · \(entry.permissions.revealGate.label)")
                 Menu {
+                    Button("Copy Key Name", systemImage: "doc.on.doc") { display.copyName(entry) }
+                    Button("View Activity…", systemImage: "clock.arrow.circlepath") { display.cancel(); history = entry }
+                    Divider()
+                    Button("Rename…") { editDetails(entry, .rename) }
+                    Button("Move to Project…") { editDetails(entry, .move) }
+                    Button("Notes & Reminder…") { editDetails(entry, .details) }
                     Button("Permissions…") { display.cancel(); configuring = entry }
                     if !entry.signing { Button("Replace…") { display.cancel(); edit = EditRequest(entry: entry) } }
                     Button("Remove…", role: .destructive) { display.cancel(); deleting = entry }
@@ -782,5 +951,35 @@ struct KeydishView: View {
                 .padding(12).background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
             }
         }.padding(14)
+        .background(highlighted ? KeydishBrand.accent.opacity(0.13) : .clear)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: highlighted)
+    }
+
+    private func editDetails(_ entry: Entry, _ mode: EntryDetails.Mode) {
+        display.cancel()
+        details = DetailRequest(entry: entry, mode: mode)
+    }
+
+    @ViewBuilder private func rowInfo(_ entry: Entry, at now: Date) -> some View {
+        let last = Activity.lastUse(of: entry, in: events)
+        HStack(spacing: 6) {
+            if entry.rotationDue(at: now) {
+                Button { editDetails(entry, .details) } label: {
+                    Label("Rotation due", systemImage: "calendar.badge.exclamationmark")
+                }.foregroundStyle(.orange)
+            }
+            if entry.note != nil {
+                Button { editDetails(entry, .details) } label: { Image(systemName: "note.text") }
+                    .accessibilityLabel("View notes")
+            }
+            if display.copiedName == entry.revision {
+                Label("Key name copied", systemImage: "checkmark").foregroundStyle(.green)
+            } else if let last {
+                Button { display.cancel(); history = entry } label: {
+                    Text("Last used \(last.date, style: .relative) ago by \(last.program)")
+                        .lineLimit(1).truncationMode(.middle)
+                }.help("View Activity for \(entry.name)")
+            }
+        }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
     }
 }
