@@ -8,17 +8,17 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.3 source](https://github.com/rgbjoy/keydish/tree/v1.0.3) or [earlier tags](https://github.com/rgbjoy/keydish/tags) for your version. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download Keydish](https://keydish.app/download) with the Purchase Code from your email. You can find the [source for each release](https://github.com/rgbjoy/keydish/tags) on GitHub.
 
-Keydish 1.0.0 (build 9) follows the 4.2.0 developer preview (build 8). The public version starts at 1.0. The build number, vault format and buyer codes continue from the preview. Existing buyers get the update with their original code.
+If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
 
 ## Menu bar and updates
 
-Starting in 1.0.1, closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Access**.
+Closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Access**.
 
-Starting in 1.0.2, click the gear or press **⌘,** to open **Settings**. Open **Activity** from the window or the menu bar to review requests by program, project, key name and result.
+Click the gear or press **⌘,** to open **Settings**. Open **Activity** from the window or the menu bar to review requests by program, project, key name and result.
 
-In the official app, open **Settings → Updates**, the key menu or the **Keydish** application menu. **Purchase Code…** saves or removes the code from your purchase email. Earlier versions call this **Update Code…**. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. Use **Automatically Check for Updates** to turn checks on or off.
+In the official app, choose **Keydish → Purchase Code…** and paste the code from your email. Open **Settings → Updates** to check manually or turn **Automatically Check for Updates** on or off. You can also find these controls under the key icon in the menu bar. On the second launch, Sparkle offers automatic checks and optional automatic installation.
 
 The default source build omits those controls. A local Apple Development build with the buyer feed enabled can check for new versions. It cannot install official updates or save a purchase code. Rebuild with your original identity to retain vault access.
 
@@ -116,9 +116,7 @@ open "$HOME/Applications/Keydish.app"
 
 The installer links `~/.local/bin/keydish`. Add that folder to PATH and point agents at the [shared skill](skills/keydish/SKILL.md). The tests use a unique disposable Keychain service. To exercise the tests offline on macOS, run `sandbox-exec -p '(version 1)(allow default)(deny network*)' ./Tests/test.sh`.
 
-**Upgrading from a 4.x preview or 1.x build.** Quit Keydish. Use `./install.sh --upgrade` for a newer local build signed with the same certificate. The installer archives the previous app and attempts rollback on failure. Upgrading from 4.0 ends indefinite command approvals. Older automatic signing policies must be reviewed in Permissions and saved as **Ask every time** before signing. Avoid running older clients alongside the new app. They enforce their own policies.
-
-**Older versions.** Use `--upgrade-empty-v2` or `--upgrade-empty-v3` only with the matching empty version, or `--upgrade-empty-v1` for an empty Agent Vault prototype. For a populated vault follow the [transition guide](docs/RECOVERY.md). No credentials are automatically transferred.
+**Upgrading a local build.** Quit Keydish. Use `./install.sh --upgrade` for a newer local build signed with the same certificate. The installer archives the previous app and attempts rollback on failure. Avoid running two builds at once because each enforces its own policies. Read the [recovery guide](docs/RECOVERY.md) before switching Macs or signing identities.
 
 **Verification.** Run `./Tests/upgrade.sh /path/to/trusted-previous-source` to compare two versions in both directions using disposable data. Without an argument it tests two builds of this version. The [guided owner check](docs/OWNER-CHECK.md) covers actual prompts and recovery. See the [distribution guide](docs/RELEASE.md) for testing and installing a notarized package. A locally signed preview has no public notarization or independent security certification.
 

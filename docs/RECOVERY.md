@@ -28,7 +28,13 @@ Choose **Recover Permissions** and authenticate. Recovery preserves entries and 
 
 On a lost Mac, revoke affected credentials at their providers using your independent recovery method. Follow the same replacement process. Do not assume that access timers recall credentials already delivered.
 
-## Upgrading a populated v2 or v3 installation
+## Migrating a prototype vault
+
+Upgrading from the 4.0 preview ends indefinite command approvals. Review older automatic signing policies in Permissions and save them as **Ask every time** before signing.
+
+For an empty Keydish 2 or 3 installation, use the matching installer option `--upgrade-empty-v2` or `--upgrade-empty-v3`. Use `--upgrade-empty-v1` only for an empty Agent Vault prototype. These options do not transfer credentials.
+
+### Upgrading a populated v2 or v3 installation
 
 Keep the original client and CLI in place. Build the new version from trusted source in a separate directory. Keydish 1.x retains the 4.x preview’s Keychain service, separate from the older v2 and v3 services. Use the new app from its build directory and its own `Contents/MacOS/keydish` executable by absolute path while you follow the replacement steps above. Avoid running both apps simultaneously. Check the version and location before each operation. Do not run the empty-store installers against a populated vault.
 
