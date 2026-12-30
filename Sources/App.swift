@@ -23,24 +23,119 @@ enum EntryPoint {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private(set) var statusItem: NSStatusItem?
+    private(set) weak var vaultWindow: NSWindow?
+    private(set) weak var display: Display?
+    private var openWindow: OpenWindowAction?
+
     #if KEYDISH_UPDATES && !KEYDISH_TESTS
     private(set) lazy var updates = KeydishUpdates()
     #endif
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        statusItem == nil
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate()
+        #if !KEYDISH_OWNER_CHECK || KEYDISH_WINDOW_TESTS
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.image = NSImage(systemSymbolName: "key.horizontal.fill", accessibilityDescription: "Keydish")
+        item.button?.toolTip = "Keydish"
+        item.menu = NSHostingMenu(rootView: statusMenu)
+        statusItem = item
+        #endif
         #if KEYDISH_UPDATES && !KEYDISH_TESTS
+        updates.onReminder = { [weak self] pending in
+            self?.statusItem?.button?.title = pending ? " ↑" : ""
+            self?.statusItem?.button?.toolTip = pending ? "Keydish update available" : "Keydish"
+        }
         updates.start()
         #endif
+        #if KEYDISH_WINDOW_TESTS
+        WindowTests.start(self)
+        #endif
     }
+
+    @ViewBuilder private var statusMenu: some View {
+        Button("Open Keydish", action: showVault)
+        Divider()
+        #if KEYDISH_UPDATES && !KEYDISH_TESTS
+        UpdateMenu(updates: updates)
+        Divider()
+        #endif
+        Button("Quit Keydish") { NSApp.terminate(nil) }.keyboardShortcut("q")
+    }
+
+    // Track only the vault. Closing a sheet, About panel or Sparkle alert
+    // must never change the Dock state or reopen the wrong window.
+    func attach(_ window: NSWindow, display: Display, openWindow: OpenWindowAction) {
+        self.openWindow = openWindow
+        self.display = display
+        guard window !== vaultWindow else { return }
+        if let previous = vaultWindow {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: previous)
+        }
+        vaultWindow = window
+        NotificationCenter.default.addObserver(self, selector: #selector(vaultClosing),
+                                               name: NSWindow.willCloseNotification, object: window)
+    }
+
+    @objc private func vaultClosing(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === vaultWindow else { return }
+        // SwiftUI may reuse this same NSWindow when the scene reopens.
+        // Keep the weak reference and its close observer for that case.
+        display?.lock()
+        guard statusItem != nil else { return }
+        NSApp.setActivationPolicy(.accessory)
+    }
+
+    func showVault() {
+        NSApp.setActivationPolicy(.regular)
+        if let vaultWindow, vaultWindow.isVisible || vaultWindow.isMiniaturized {
+            if vaultWindow.isMiniaturized { vaultWindow.deminiaturize(nil) }
+            vaultWindow.makeKeyAndOrderFront(nil)
+        } else {
+            openWindow?(id: "keydish")
+        }
+        NSApp.activate()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard openWindow != nil else { return true }
+        showVault()
+        return false
+    }
+}
+
+private struct VaultWindow: NSViewRepresentable {
+    @Environment(\.openWindow) private var openWindow
+    let delegate: AppDelegate
+    let display: Display
+
+    final class Observer: NSView {
+        var attach: ((NSWindow) -> Void)?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { attach?(window) }
+        }
+    }
+
+    func makeNSView(context: Context) -> Observer {
+        let view = Observer()
+        view.attach = { [delegate, display, openWindow] window in
+            delegate.attach(window, display: display, openWindow: openWindow)
+        }
+        return view
+    }
+    func updateNSView(_ view: Observer, context: Context) {}
 }
 
 struct KeydishApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         Window(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Keydish",
-               id: "keydish") { KeydishView() }
+               id: "keydish") { KeydishView(delegate: delegate) }
             .defaultSize(width: 720, height: 525)
             .windowResizability(.contentMinSize)
             .restorationBehavior(.disabled)
@@ -66,7 +161,11 @@ final class Display: ObservableObject {
     @Published private(set) var authenticating = false
     @Published var error: String?
     @Published private(set) var copied: (revision: UUID, username: Bool)?
+    #if KEYDISH_WINDOW_TESTS
+    let clipboard = TimedClipboard(board: WindowTests.board)
+    #else
     private let clipboard = TimedClipboard(board: .general)
+    #endif
     private var feedback: Task<Void, Never>?
     private var attempt: LAContext?
     private var timeout: Task<Void, Never>?
@@ -180,6 +279,7 @@ final class Display: ObservableObject {
 }
 
 struct KeydishView: View {
+    let delegate: AppDelegate
     @StateObject private var display = Display()
     @State private var entries: [Entry] = []
     @State private var damaged: [DamagedEntry] = []
@@ -503,6 +603,7 @@ struct KeydishView: View {
             footer.disabled(!ready)
         }
         .frame(minWidth: 650, minHeight: 365)
+        .background(VaultWindow(delegate: delegate, display: display))
         .disabled(busy)
         .onAppear { refresh() }
         .onDisappear { display.lock() }

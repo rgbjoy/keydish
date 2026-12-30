@@ -11,6 +11,7 @@ Start from a clean checkout of the intended release commit. Increment both the m
 ./Tests/upgrade.sh
 ./Tests/installer.sh
 ./Tests/owner-check.sh --signed-check
+./Tests/owner-check.sh --window-check
 ```
 
 ## Update signing
@@ -20,6 +21,8 @@ Start from a clean checkout of the intended release commit. Increment both the m
 ```sh
 KEYDISH_UPDATES=1 KEYDISH_UPDATE_ORIGIN=https://keydish.app KEYDISH_UPDATE_ACCESS=buyers ./build.sh
 ```
+
+This local build supports manual checks and optional scheduled checks. The buyer updater checks the running app’s signature before reading a receipt or proceeding with an update. Only the Developer ID build can install official releases. Keep using your original certificate for local upgrades.
 
 Update builds download the official Sparkle 2.11.2 binary package once, check its pinned SHA-256 on each build and sign the nested components before signing the app. The public verification key lives in [update-config.sh](../update-config.sh). The publisher's private Sparkle signing key lives in the login Keychain under account `keydish`. Back it up securely before publishing. Keep any backup outside source control and the website. Losing this key can strand existing installations. See [Sparkle's signing guidance](https://sparkle-project.org/documentation/).
 

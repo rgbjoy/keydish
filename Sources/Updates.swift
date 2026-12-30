@@ -42,15 +42,33 @@ import SwiftUI
 import Sparkle
 import LocalAuthentication
 
-@MainActor final class KeydishUpdates: NSObject, SPUUpdaterDelegate, ObservableObject {
+@MainActor final class KeydishUpdates: NSObject, SPUUpdaterDelegate, @preconcurrency SPUStandardUserDriverDelegate, ObservableObject {
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false,
-        updaterDelegate: self, userDriverDelegate: nil)
+        updaterDelegate: self, userDriverDelegate: self)
     private let endpoint = UpdateEndpoint(
         feed: Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String ?? "",
         access: Bundle.main.object(forInfoDictionaryKey: "KeydishUpdateAccess") as? String ?? "")
     @Published private(set) var ready = false
     @Published private(set) var checks = false
+    @Published private(set) var pending = false {
+        didSet { onReminder?(pending) }
+    }
+    var onReminder: ((Bool) -> Void)?
+    private var needsManualUpdate = false
     var requiresCode: Bool { endpoint?.access == .buyers }
+
+    // Cloud signing re-signs a development archive. Inspect the running app
+    // so a local vault never silently crosses to the Developer ID channel.
+    private(set) lazy var checksOnly: Bool = {
+        guard requiresCode else { return false }
+        var code: SecCode?
+        var requirement: SecRequirement?
+        let rule = "anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess,
+              let requirement else { return true }
+        return SecCodeCheckValidity(code, [], requirement) != errSecSuccess
+    }()
 
     func start() {
         guard endpoint != nil, NSClassFromString("XCTestCase") == nil else { return }
@@ -59,8 +77,25 @@ import LocalAuthentication
         controller.startUpdater()
     }
 
-    func check() { controller.updater.checkForUpdates() }
+    func check() {
+        needsManualUpdate = false
+        pending = false
+        NSApp.activate()
+        controller.updater.checkForUpdates()
+    }
     func setChecks(_ value: Bool) { controller.updater.automaticallyChecksForUpdates = value }
+
+    var supportsGentleScheduledUpdateReminders: Bool { true }
+    func standardUserDriverWillHandleShowingUpdate(_ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem,
+                                                  state: SPUUserUpdateState) {
+        pending = !state.userInitiated
+    }
+    func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) { pending = false }
+    func standardUserDriverWillFinishUpdateSession() { pending = needsManualUpdate }
+
+    func updaterShouldPromptForPermissionToCheck(forUpdates updater: SPUUpdater) -> Bool {
+        !checksOnly
+    }
 
     func feedURLString(for updater: SPUUpdater) -> String? {
         endpoint.map { $0.origin + "/appcast.xml" }
@@ -72,9 +107,17 @@ import LocalAuthentication
             throw NSError(domain: "KeydishUpdates", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "This update does not point to the expected Keydish download."])
         }
-        if requiresCode && downloadCode() == nil {
-            throw NSError(domain: "KeydishUpdates", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Enter your update code in the Keydish menu to download this version. Your saved entries are unaffected."])
+        // Sparkle suppresses errors from scheduled checks. Leave a reminder
+        // when a manual rebuild or purchase code is needed instead.
+        if checksOnly || (requiresCode && downloadCode() == nil) {
+            needsManualUpdate = updateCheck == .updatesInBackground
+            pending = needsManualUpdate
+            if !checksOnly {
+                throw NSError(domain: "KeydishUpdates", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "Enter your update code in the Keydish menu to download this version. Your saved entries are unaffected."])
+            }
+            throw NSError(domain: "KeydishUpdates", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "Keydish \(item.displayVersionString) is available. Rebuild with your original Apple Development identity to keep access to this Mac’s vault. This local copy cannot install official updates."])
         }
     }
 
@@ -83,6 +126,7 @@ import LocalAuthentication
     }
 
     func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        guard !checksOnly else { return }
         endpoint?.authorize(request, version: item.displayVersionString, code: downloadCode)
     }
 
@@ -109,6 +153,18 @@ import LocalAuthentication
 
     func editCode() {
         guard requiresCode, let endpoint else { return }
+        NSApp.activate()
+        if checksOnly {
+            let alert = NSAlert()
+            alert.messageText = "This copy was built locally"
+            alert.informativeText = "Your update code is for the official download. This copy can check for updates. To keep access to this Mac’s vault, rebuild with the same Apple Development identity."
+            alert.addButton(withTitle: "OK")
+            alert.addButton(withTitle: "Buyer Downloads…")
+            if alert.runModal() == .alertSecondButtonReturn, let url = URL(string: endpoint.origin + "/download") {
+                NSWorkspace.shared.open(url)
+            }
+            return
+        }
         let prompt = NSAlert()
         prompt.messageText = "Official updates"
         prompt.informativeText = "Enter the download code from your receipt. Keydish saves it in your login Keychain and sends it only when downloading an update from \(endpoint.origin). Your vault works without it."
@@ -149,7 +205,9 @@ import LocalAuthentication
 struct UpdateMenu: View {
     @ObservedObject var updates: KeydishUpdates
     var body: some View {
-        Button("Check for Updates…", action: updates.check).disabled(!updates.ready)
+        if updates.checksOnly { Text("Local build · Update checks only") }
+        Button(updates.pending ? "Show Available Update…" : "Check for Updates…", action: updates.check)
+            .disabled(!updates.ready)
         Toggle("Automatically Check for Updates", isOn: Binding(get: { updates.checks }, set: { updates.setChecks($0) }))
         if updates.requiresCode { Button("Update Code…", action: updates.editCode) }
     }

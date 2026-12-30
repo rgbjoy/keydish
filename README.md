@@ -8,11 +8,17 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.0 source](https://github.com/rgbjoy/keydish/tree/v1.0.0) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.1 source](https://github.com/rgbjoy/keydish/tree/v1.0.1) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
 
 Keydish 1.0.0 (build 9) follows the 4.2.0 developer preview (build 8). The public version starts at 1.0. The build number, vault format and buyer codes continue from the preview. Existing buyers get the update with their original code.
 
-The receipt code authorizes downloads only. In an official build, choose **Keydish → Update Code…** to save or remove it. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. You can turn checks off in the Keydish menu.
+## Menu bar and updates
+
+Starting in 1.0.1, closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Agents**.
+
+The official app includes update controls in both the key menu and the **Keydish** application menu. **Update Code…** saves or removes the receipt code for downloads. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. Use **Automatically Check for Updates** to turn checks on or off.
+
+The default source build omits those controls. A local Apple Development build with the buyer feed enabled can check for new versions. It cannot install official updates or save a purchase code. Rebuild with your original identity to retain vault access.
 
 An update check requests public signed release metadata from `https://keydish.app/appcast.xml`. Downloads use a separate login Keychain item and send the code to the versioned download route over HTTPS. Vault contents and commands are never part of these requests. The CLI does not start the updater. See the [distribution guide](docs/RELEASE.md) before changing signing channels.
 

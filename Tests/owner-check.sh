@@ -1,5 +1,5 @@
 #!/bin/bash
-# Only --interactive and --recheck open windows and ask for authentication.
+# Only --interactive and --recheck ask for authentication.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
@@ -11,11 +11,11 @@ confirm() {
     printf '\n%s\nType yes to continue, anything else to stop. ' "$1"
     IFS= read -r reply && [[ "$reply" == yes ]] || fail 'Owner check stopped.'
 }
-usage='Usage: ./Tests/owner-check.sh --self-check | --signed-check | --interactive | --recheck'
+usage='Usage: ./Tests/owner-check.sh --self-check | --signed-check | --window-check | --interactive | --recheck'
 [[ $# == 1 ]] || fail "$usage"
 identity=-
 case "$1" in
-    --self-check) ;;
+    --self-check|--window-check) ;;
     --signed-check)
         identity="$(keydish_signer)"
         [[ "$identity" != - ]] || fail 'The signed check requires a local Apple Development identity.'
@@ -86,10 +86,11 @@ icon="$(/usr/bin/plutil -extract CFBundleIconName raw "$plist")"
 /usr/bin/grep -F '"com.rgbjoy.keydish.tests." + ProcessInfo.processInfo.environment["KEYDISH_TEST_ID"]!' Sources/KeychainStore.swift >/dev/null ||
     fail 'Check the UUID-scoped test service in KeychainStore before running this build.'
 flags=(-DKEYDISH_TESTS -DKEYDISH_OWNER_CHECK -swift-version 5 -enable-bare-slash-regex -target arm64-apple-macosx15.0)
+if [[ "$1" == --window-check ]]; then flags+=(-DKEYDISH_WINDOW_TESTS); fi
 # Use a single client for the GUI, CLI and cleanup. The legacy Keychain can
 # restrict deletion to the original executable even with matching signers.
 /usr/bin/swiftc "${flags[@]}" -strict-concurrency=complete -O -whole-module-optimization \
-    Sources/*.swift Tests/{Fixture,Recovery}.swift -o "$client" 2> "$stage/compiler.log" ||
+    Sources/*.swift Tests/{Fixture,Recovery,WindowTests}.swift -o "$client" 2> "$stage/compiler.log" ||
     { cat "$stage/compiler.log" >&2; exit 1; }
 requirement="identifier \"$identifier\""
 if [[ "$identity" != - ]]; then
@@ -141,6 +142,10 @@ wait_for_forget() {
     verify_forgotten
 }
 started=1
+if [[ "$1" == --window-check ]]; then
+    "$client" </dev/null
+    exit 0
+fi
 expect 0 --no-prompt generate owner-test
 if [[ "$1" == --recheck ]]; then
     "$fixture" fixture remember owner-test "${run[@]}"

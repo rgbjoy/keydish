@@ -10,6 +10,14 @@ Run this before distributing a Mac build. A person at the Mac needs to evaluate 
 
 This compiles the full SwiftUI app, CLI and cleanup fixture in one test executable, signs it ad hoc with hardened runtime, and checks its signing identifier and test service markers. It never runs the executable or asks for authentication. A successful build check gives no evidence that a human approval or recovery succeeded.
 
+## Window check
+
+```sh
+./Tests/owner-check.sh --window-check
+```
+
+This opens a temporary app with a private pasteboard and a disposable Keychain service. It checks that closing the vault clears the test clipboard, leaves a menu bar icon, and allows reopening from the menu and Finder. It verifies that the Quit menu item exits the app. The interactive owner checks still quit on window close.
+
 ## Signed command check
 
 ```sh
