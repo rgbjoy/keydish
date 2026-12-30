@@ -9,7 +9,15 @@ xcuserdata/
 *.app/
 *.dSYM/
 *.xcarchive/
+*.dmg
+*.zip
+*.appcast.xml
+*.ed25519
 __pycache__/
+
+# Keep the Blender project and working renders local. Ship only the app icon.
+/Artwork/*
+!/Artwork/Keydish.icon/
 
 # Local credentials and signing material
 .env

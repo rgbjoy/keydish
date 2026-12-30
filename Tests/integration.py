@@ -1,7 +1,7 @@
 """Use unique disposable items and verify the isolated CLI across process boundaries."""
 from pathlib import Path
 from subprocess import run, PIPE
-import sys, os, secrets, tempfile
+import sys, os, secrets, tempfile, hashlib
 if "KEYDISH_TEST_ID" not in os.environ or Path(sys.argv[1]).name != "fixture":
     sys.exit("Run ./Tests/test.sh to use an isolated test service.")
 tool = str(Path(sys.argv[1]).expanduser().absolute())
@@ -59,16 +59,16 @@ try:
     perform("run","--env","KEYDISH_PASS="+name,"--","printenv","KEYDISH_PASS",expected=b"[REDACTED]\n")
     perform("run","--stdin",second, "--","/bin/cat",expected=b"[REDACTED]")
     # Pass known synthetic input through the test subprocess's stdin for a byte-exact comparison.
+    expected_digest = hashlib.sha256(b"\0".join([first, username, key])).hexdigest()
     program = (
-        "import os,sys,time\n"
+        "import os,sys,time,hashlib\n"
         "s=os.environb[b'KEYDISH_PASS']; u=os.environb[b'KEYDISH_USER']; k=sys.stdin.buffer.read()\n"
-        "assert s+b'\\0'+u==os.environb[b'KEYDISH_CHECK'].replace(b'\\x01',b'\\0')\n"
-        "assert k==os.environb[b'KEYDISH_KEY']\n"
+        f"assert hashlib.sha256(s+b'\\0'+u+b'\\0'+k).hexdigest() == '{expected_digest}'\n"
+        "assert 'KEYDISH_CHECK' not in os.environ and 'KEYDISH_KEY' not in os.environ\n"
         "os.write(1,b'a'*65537+s[:5]);time.sleep(.04);os.write(1,s[5:]+b' '+u+b' '+k+b' done')\n"
         "os.write(2,b'warn: '+s[:7]);time.sleep(.04);os.write(2,s[7:]+b'!\\n');sys.exit(17)\n"
     )
-    os.environb[b'KEYDISH_CHECK'] = first + b'\x01' + username
-    os.environb[b'KEYDISH_KEY'] = key
+    os.environ["KEYDISH_CHECK"] = os.environ["KEYDISH_KEY"] = "public-test-marker"
     perform("run","--user","KEYDISH_USER="+name,"--env","KEYDISH_PASS="+name,"--stdin",second,"--",sys.executable,"-c",program,
             status=17, expected=b"a"*65537+b"[REDACTED] [REDACTED] [REDACTED] done",stderr=b"warn: [REDACTED]!\n")
     del os.environ['KEYDISH_CHECK'], os.environ['KEYDISH_KEY']

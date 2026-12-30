@@ -19,4 +19,6 @@ These comparisons come from each product's published documentation. They do not 
 
 The proposed advantage is a short path from adding a secret to approving one local job. All controls live in a native Mac window. No account or proxy setup is required. A user should be able to predict the outcome of the next command, distinguish use from replacement or deletion, and understand that the receiving process gets the secret.
 
-Before distributing a Mac app, arrange stable Developer ID signing and notarization, test upgrades with existing entries, and obtain an independent security review. Evaluate hardware and recovery behavior on Macs without Touch ID. Check whether pilot users need authenticated caller identity, local activity history or service-specific actions that keep keys inside a broker. Those capabilities are outside this version.
+Test the remembered-command flow in the actual target agents. The parent process and 15-minute limit narrow repeats. An agent that creates a new shell on each call will need fresh approval. Ask testers to find, interpret and end a remembered approval without looking up the instructions.
+
+Before public distribution, complete the [release checks](docs/RELEASE.md), the [owner checks](docs/OWNER-CHECK.md) and an independent security review. Test recovery on Macs with and without Touch ID. Evaluate whether users need authenticated agent identity or service-specific operations that keep secrets inside a broker.

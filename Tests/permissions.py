@@ -57,13 +57,14 @@ with tempfile.TemporaryDirectory() as root:
     nested=folder/"src"
     sibling=Path(root)/"project-copy"
     nested.mkdir(parents=True)
+    (folder/".git").mkdir()
     sibling.mkdir()
     (folder/"escape").symlink_to(sibling,target_is_directory=True)
     seed("folder",folder)
     use("folder",work=folder)
     use("folder",work=nested)
-    use("folder",status=5,work=sibling)
-    use("folder",status=5,work=folder/"escape")
+    use("folder",status=4,work=sibling)
+    use("folder",status=4,work=folder/"escape")
     program=folder/"sample"
     shutil.copy("/usr/bin/true",program)
     seed("program",program)

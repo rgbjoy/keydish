@@ -1,4 +1,4 @@
 interface:
   display_name: "Keydish"
-  short_description: "Use this Mac’s Keychain for local agent credentials"
+  short_description: "Manage project secrets and sign data offline on this Mac"
   default_prompt: "Use $keydish to run an authorized command with a saved credential without revealing its value."

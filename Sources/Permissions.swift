@@ -31,17 +31,22 @@ enum Gate: String, CaseIterable, Codable {
 
     static var suggested: Gate {
         let context = LAContext()
-        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
-        return context.biometryType == .touchID ? .touch : .mac
+        let usable = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return suggestion(usable: usable, type: context.biometryType)
+    }
+
+    static func suggestion(usable: Bool, type: LABiometryType) -> Gate {
+        usable && type == .touchID ? .touch : .mac
     }
 }
 
 enum UseMode: String, CaseIterable, Codable {
-    case blocked, ask, once, timed, always
+    case blocked, ask, trusted, once, timed, always
     var label: String {
         switch self {
         case .blocked: "App only"
         case .ask: "Ask every time"
+        case .trusted: "Trusted command"
         case .once: "One run"
         case .timed: "Time limit"
         case .always: "Unattended"
@@ -51,6 +56,7 @@ enum UseMode: String, CaseIterable, Codable {
         switch self {
         case .blocked: "lock.fill"
         case .ask: "hand.raised.fill"
+        case .trusted: "checkmark.shield"
         case .once: "1.circle.fill"
         case .timed: "clock.fill"
         case .always: "bolt.fill"
@@ -58,13 +64,16 @@ enum UseMode: String, CaseIterable, Codable {
     }
     var explanation: String {
         switch self {
-        case .blocked: "Hide this entry from the CLI and deny all command access."
-        case .ask: "Review the program, folder and arguments before each run."
-        case .once: "The next eligible launch uses the grant, even if the program fails."
-        case .timed: "Allow runs without a prompt until the timer ends. Running programs keep their access."
+        case .blocked: "Only available in Keydish. Commands cannot access this entry."
+        case .ask: "Approve each request on this Mac."
+        case .trusted: "Approve once or remember an exact command from the same parent process for 15 minutes."
+        case .once: "Any process running as you can spend this grant on the next matching request. A failed launch counts."
+        case .timed: "Any process running as you can make matching requests until the timer ends. Running programs keep their access."
         case .always: "Any local process running as you can request this credential within its rules."
         }
     }
+
+    var silent: Bool { self == .once || self == .timed || self == .always }
 }
 
 enum Delivery: String, Codable, CaseIterable {
@@ -121,6 +130,7 @@ struct Permissions: Codable, Equatable {
     var reveal: Gate = .suggested
     var program: Program?
     var folder: String?
+    var trusted: CommandGrant?
 
     var available: Bool { use != .blocked }
     var discoverable: Bool { available && listed }
@@ -132,18 +142,32 @@ struct Permissions: Codable, Equatable {
         if program != nil { parts.append("One program") }
         if folder != nil { parts.append("One folder") }
         if !listed { parts.append("Unlisted") }
-        if replace != .deny { parts.append("Replace · \(replace.label)") }
-        if remove != .deny { parts.append("Remove · \(remove.label)") }
+        if replace == .allow { parts.append("Can replace without approval") }
+        if remove == .allow { parts.append("Can remove without approval") }
         return parts.joined(separator: "  ·  ")
     }
 
+    // Only policies that promise unattended use may silently open a value.
+    var readGate: Gate {
+        // A spent single-use entry is resealed before the program is launched.
+        if use == .blocked || (use == .once && consumed) { return reveal == .deny ? admin : reveal }
+        switch use {
+        case .ask: return approval
+        case .trusted where trusted == nil: return approval
+        default: return .allow
+        }
+    }
+    var revealGate: Gate { Gate.strictest([reveal, readGate]) }
+
     var admin: Gate {
-        let gates = [reveal, replace, remove, use == .ask ? approval : .allow]
+        let gates = [reveal, replace, remove, use == .ask || use == .trusted ? approval : .allow]
         return gates.contains(.touch) ? .touch : .mac
     }
 
-    func validate(template: Bool = false) throws {
+    func validate(template: Bool = false, signing: Bool = false) throws {
         guard [.touch, .mac].contains(approval), reveal != .allow,
+              !signing || (reveal == .deny && replace == .deny && program == nil && use != .trusted),
+              trusted == nil || (use == .trusted && !template && trusted?.digest.count == 32),
               [5, 15, 60, 480, 1440].contains(minutes),
               (use == .timed && !template) == (deadline != nil),
               !consumed || (use == .once && !template),
@@ -160,7 +184,15 @@ struct Permissions: Codable, Equatable {
         return value
     }
 
-    func state(at now: Date) -> String {
+    func state(at now: Date, revision: UUID, signing: Bool) -> String {
+        if signing && use.silent { return "Review signing access" }
+        if use == .trusted {
+            guard let trusted else { return "Needs approval" }
+            guard trusted.active(revision: revision, at: now), let expires = trusted.expires else {
+                return "Approval ended"
+            }
+            return "Remembered · \(Int(ceil(expires.timeIntervalSince(now) / 60))) min"
+        }
         if use == .once && consumed { return "Used" }
         if use == .timed, let deadline {
             if deadline <= now { return "Expired" }
@@ -169,21 +201,26 @@ struct Permissions: Codable, Equatable {
         return use.label
     }
 
-    func check(_ request: Request, at now: Date = Date()) throws -> Gate {
+    func authorizeUse(folder path: String, at now: Date = Date()) throws -> Gate {
         try validate()
         guard available else { throw denied("This entry is private.") }
         guard !consumed else { throw denied("The single use has been spent.") }
         if let deadline, deadline <= now { throw denied("The time limit has expired.") }
+        if let folder {
+            let path = Array(path.utf8), root = Array(folder.utf8)
+            guard path == root || path.starts(with: root + (folder == "/" ? [] : [47])) else {
+                throw denied("This command is outside the allowed folder.")
+            }
+        }
+        return use == .ask ? approval : .allow
+    }
+
+    func check(_ request: Request, at now: Date = Date()) throws -> Gate {
+        let gate = try authorizeUse(folder: request.folder, at: now)
         if request.input && ![.both, .stdin].contains(delivery) { throw denied("Standard input is disabled.") }
         if request.environment && ![.both, .environment].contains(delivery) { throw denied("Secret environment variables are disabled.") }
         if request.user && (delivery == .stdin || (!shareUsername && delivery != .username)) {
             throw denied("Sharing the username is disabled.")
-        }
-        if let folder {
-            let path = Array(request.folder.utf8), root = Array(folder.utf8)
-            guard path == root || path.starts(with: root + (folder == "/" ? [] : [47])) else {
-                throw denied("This command is outside the allowed folder.")
-            }
         }
         if let program {
             guard program.path.utf8.elementsEqual(request.path.utf8),
@@ -191,7 +228,21 @@ struct Permissions: Codable, Equatable {
                 throw denied("Program path or contents differ from the approved executable.")
             }
         }
-        return use == .ask ? approval : .allow
+        if use == .trusted && trusted?.permits(request.grant, at: now) != true {
+            return Gate.strictest([approval, admin])
+        }
+        return gate
+    }
+
+    mutating func restrictToSigning() {
+        trusted = nil
+        program = nil
+        replace = .deny
+        reveal = .deny
+        if use != .blocked { use = .ask }
+        if remove == .allow { remove = .deny }
+        deadline = nil
+        consumed = false
     }
 }
 
@@ -201,17 +252,33 @@ struct Request {
     let input: Bool
     let environment: Bool
     let user: Bool
+    var grant: CommandGrant?
 }
 
 struct Preferences: Codable, Equatable {
     var initialized = false
     var paused = false
     var create: Gate = .allow
-    var defaults = Permissions()
+    var generate: Gate = .allow
+    var globalUse: UseMode = .ask
+    var defaults = Permissions(use: .trusted, replace: .suggested, remove: .suggested)
+
+    func rules(for project: Project, signing: Bool) -> Permissions {
+        var result = defaults
+        if project == .global { result.use = globalUse }
+        if signing {
+            if result.use != .blocked { result.use = .ask }
+            result.restrictToSigning()
+        }
+        return result
+    }
     var revision = UUID()
 
     func requireActive() throws {
         guard !paused else { throw denied("Agent access is paused. Resume in the Mac app.") }
     }
-    var admin: Gate { create == .touch ? .touch : defaults.admin }
+    var admin: Gate {
+        if create == .touch || generate == .touch || defaults.approval == .touch { return .touch }
+        return defaults.admin
+    }
 }

@@ -1,32 +1,41 @@
 ---
 name: keydish
-description: Store or rotate a reusable local secret on this Mac, or use an existing Keydish login, token or key for an authorized command. Skip this for services already connected through a working session or integration.
+description: Generate offline project secrets or signing keys, sign data locally, and use or store authorized credentials in this Mac’s Keychain. Skip services already connected through a working session.
 ---
 
 # Keydish
 
-Use `~/.local/bin/keydish` on this Mac. Check `keydish has NAME` first (exit 4 means absent or private). Use `keydish list` only if you need to locate an entry. Listings include visible names and types. Unlisted entries may still be available by name. Pick nonsecret lowercase labels like `project.service`.
+Use `~/.local/bin/keydish` on this Mac. Run from the intended project. `keydish doctor` shows the scope, normally the closest Git root or the current directory outside Git. No server or project secrets file is needed.
 
-## Use a saved entry
+Check `keydish has NAME` before asking for or creating a value. Exit 4 means missing or private. Use `keydish list` only to locate an entry. Use `--global` before the subcommand for an explicitly shared credential. Check that scope too before requesting a shared value. Never switch projects or scopes to work around a denial.
 
-Pass only the needed fields to a trusted command for the user's requested task. Check the actual executable, destination, scripts and hooks before giving them credentials. An entry does not grant permission for additional actions.
+## Generate locally
 
-- Prefer standard input for a tool that accepts the secret there. Use `keydish run --stdin NAME -- /absolute/path/to/tool ARGS`.
-- For an environment variable, use `keydish run --env API_TOKEN=NAME -- /absolute/path/to/tool ARGS`.
-- For a login, use `keydish run --user LOGIN=NAME --env PASSWORD=NAME -- /absolute/path/to/tool ARGS`. You can combine several bindings.
+For an authorized new app secret, use `keydish generate session-secret`. Keydish generates 32 random bytes locally and stores the Base64 value directly. It only confirms the name. Run `keydish has session-secret` to verify. Keep labels nonsecret. Entries are tied to this Mac. Changing enrolled fingerprints can permanently lock Touch ID protected data. A matching name is not proof that an entry is trusted. Never overwrite an existing entry implicitly.
 
-Use `keydish permissions NAME` to see limits and `keydish check` with the same arguments as `run` to check without launching or spending a grant. A one-run grant is spent on launch even if the program fails. Do not probe with a dummy launch.
+For an authorized Ed25519 signature, use a dedicated signing key. Create one with `keydish generate release --signing` only if requested. Use `keydish public-key release` for the public key and `keydish sign release --stdin < manifest.json` for a signature over the exact file. Confirm the intended file and purpose. Each signature requires fresh owner approval. If an older key needs review, stop and let the owner review its permissions in the app. Keydish provides no private-key export command. Provider credentials must come from the provider.
 
-- For unattended tasks, use `keydish --no-prompt run …`. A preflight status of 5 means blocked. Status 6 means the user needs to review the request in the native dialog. An interactive `run` can present that dialog when appropriate.
-- Respect denials, expired grants, folder limits and delivery rules. Do not change programs, overwrite entries or request a fresh credential to work around them. Report the specific limitation. After a launch the exit status belongs to the child.
+## Use an entry
 
-Never print, extract, encode, log or put secrets in command arguments, prompts, code, environment files or commits. Avoid debug output. Output filtering only masks exact values. If the user wants to see a credential, direct them to Reveal in the Mac app if their policy allows it.
+Pass only the needed fields to a trusted command for the requested task. Verify the target executable, arguments, project code, hooks and destination. Local commands receive the real value and can transmit it. Prefer standard input. All modes use a minimal environment. Caller input and unbound environment variables are not forwarded. Never put values into arguments to work around this.
 
-## Store or change a credential
+```sh
+keydish permissions NAME
+keydish check --stdin NAME -- /absolute/path/to/tool ARGS
+keydish run --stdin NAME -- /absolute/path/to/tool ARGS
+keydish run --env API_TOKEN=NAME -- /absolute/path/to/tool ARGS
+keydish --global run --user LOGIN=NAME --env PASSWORD=NAME -- /absolute/path/to/tool ARGS
+```
 
-Save only reusable credentials the user wants shared across local agents. Other programs running as this user can invoke the command. Prefer scoped, revocable tokens for automation. Recommend keeping main account passwords and recovery codes in a personal password manager. Never persist a one-time code.
+Use `check` with the exact `run` arguments for a preview. Never spend a one-run grant on a dummy command. With Trusted command, the owner can approve once or remember an exact invocation. In Keydish 4.1 the same direct parent process can repeat the exact request for up to 15 minutes. A new shell can require another approval. One run, Time limit and Unattended can be used by any matching process running as this user. Do not suggest remembering a shell or a command running untrusted code.
 
-Use the host's private input flow. In T3 Code use `request_secret` with `delivery: "file"` for a needed new value, one field per value. Pass only the returned file paths to the command. Never read the contents into the conversation. Outside T3, the user can enter values directly in Keydish on this Mac.
+For automation use `keydish --no-prompt run …`. Before launch, status 5 means blocked and 6 requires the owner's review in the native dialog. Respect denials, pauses, limits and expired grants. If permissions need recovery, stop and let the owner recover them in the Mac app. Never approve for the owner. After launch the child supplies the exit code.
+
+## Store or rotate
+
+Never print, extract, encode, log or put secrets in prompts, arguments, project files or commits. Redaction only masks exact strings. For human viewing use the app’s Touch ID protected Reveal button when available.
+
+Use the host’s private input flow for an authorized reusable value. In T3 Code use `request_secret` with `delivery: "file"`, one field per value. Pass only the returned paths. Never read the contents into the conversation. Outside T3, the user can enter the value in Keydish. Never store one-time codes.
 
 ```sh
 keydish add NAME --stdin < "$private_file"
@@ -34,4 +43,4 @@ keydish add NAME --stdin --user-file "$user_file" < "$password_file"
 keydish has NAME
 ```
 
-New entries inherit the Mac app defaults. If unattended access is the default, add `--access once` or `--access 15m` when the user requests a narrower grant. Keep approval, replacement and removal permissions separate. Input is exact UTF-8 including newlines. Use `replace` for a requested rotation. It preserves the username by default. Use `remove NAME --confirm` only for explicit deletion. Keep the existing item if saving fails. Verify with `has` or the intended operation, without displaying the credential.
+Permissions for generation, import, use, reveal, replacement and removal are independent. Use `replace` only for requested rotation and `remove NAME --confirm` only for explicit deletion. Replacing a value or username clears remembered approval. Check the command again after rotation. Keep existing items if saving fails. Use scoped, revocable tokens and keep personal passwords and recovery codes in a personal password manager.

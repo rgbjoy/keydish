@@ -5,7 +5,9 @@ import Security
 struct KeydishError: LocalizedError {
     let message: String
     let status: Int32
-    init(_ message: String, status: Int32 = 1) {
+    let needsRecovery: Bool
+    init(_ message: String, status: Int32 = 1, needsRecovery: Bool = false) {
+        self.needsRecovery = needsRecovery
         self.message = message
         self.status = status
     }
@@ -15,8 +17,10 @@ struct KeydishError: LocalizedError {
 struct Credential: Codable {
     let username: String?
     let value: String
+    let signing: Bool
 
-    init(username: String?, value: String) throws {
+    init(username: String?, value: String, signing: Bool = false) throws {
+        self.signing = signing
         try Self.validate(value, limit: 12 * 1024)
         if let username { try Self.validate(username, limit: 512) }
         self.username = username
@@ -32,17 +36,33 @@ struct Credential: Codable {
 
 struct Entry: Identifiable, Equatable, Codable {
     let name: String
+    let project: Project
     let isLogin: Bool
+    let signing: Bool
+    let publicKey: Data?
     var permissions: Permissions
     var revision = UUID()
-    var id: String { name }
-    var kind: String { isLogin ? "Login" : "Secret" }
-    var icon: String { isLogin ? "person.crop.circle" : "key" }
+    var id: String { project.account(name) }
+    var kind: String { signing ? "Signing key" : isLogin ? "Login" : "Secret" }
+    var icon: String { signing ? "signature" : isLogin ? "person.crop.circle" : "key" }
 }
 
-private struct Payload: Codable {
-    let entry: Entry
-    let credential: Credential
+// Never use a damaged record's project path or Keychain label in an alert.
+// These snapshots are only retained while the app offers a possible repair.
+struct DamagedEntry: Identifiable, Equatable {
+    let id: String
+    fileprivate let index: Data?
+    fileprivate let sealed: Data?
+    var canRepair: Bool { sealed != nil }
+    var label: String {
+        let parts = id.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, KeychainStore.isValid(String(parts[1])),
+              parts[0] == "global" || KeychainStore.isProjectID(String(parts[0])) else {
+            return "Unidentified entry"
+        }
+        let scope = parts[0] == "global" ? "Global" : String(parts[0].prefix(8))
+        return "\(scope) · \(parts[1])"
+    }
 }
 
 enum KeychainStore {
@@ -50,11 +70,13 @@ enum KeychainStore {
     #if KEYDISH_TESTS
     private static let service = "com.rgbjoy.keydish.tests." + ProcessInfo.processInfo.environment["KEYDISH_TEST_ID"]!
     #else
-    private static let service = "com.rgbjoy.keydish.v2"
+    private static let service = "com.rgbjoy.keydish.v4"
     #endif
     private static let initial = Preferences()
     private static let settingsKey = "preferences"
-    static let changed = Notification.Name("com.rgbjoy.keydish.v2.changed")
+    private static let markerKey = "initialized"
+    private static let recovery = KeydishError("Permissions need recovery. Commands are blocked.", status: 5, needsRecovery: true)
+    static let changed = Notification.Name(service + ".changed")
     static func notify() {
         DistributedNotificationCenter.default().postNotificationName(changed, object: nil, userInfo: nil, deliverImmediately: true)
     }
@@ -91,7 +113,6 @@ enum KeychainStore {
             kSecAttrService as String: settings ? service + ".settings" : service
         ]
         if let name {
-            try validate(name)
             dict[kSecAttrAccount as String] = name
         }
         return dict
@@ -122,38 +143,136 @@ enum KeychainStore {
         return value
     }
 
+    private static func exists(_ name: String? = nil, settings: Bool = false) throws -> Bool {
+        let request = try query(name, settings: settings)
+        let status = SecItemCopyMatching(request as CFDictionary, nil)
+        if status == errSecItemNotFound { return false }
+        try check(status)
+        return true
+    }
+
+    // Initialization is durable even when the last credential is removed.
+    // Never interpret missing policy on an existing store as a fresh install.
     static func preferences() throws -> Preferences {
-        guard let raw = try data(settingsKey, settings: true) else { return initial }
-        guard let prefs = try? JSONDecoder().decode(Preferences.self, from: raw), prefs.initialized else {
-            throw denied("Permissions could not be read. Access is blocked.")
+        guard let raw = try data(settingsKey, settings: true) else {
+            if try exists(markerKey, settings: true) || exists() { throw recovery }
+            return initial
         }
-        try prefs.defaults.validate(template: true)
+        guard let prefs = try? JSONDecoder().decode(Preferences.self, from: raw), prefs.initialized,
+              (try? prefs.defaults.validate(template: true)) != nil else { throw recovery }
         return prefs
+    }
+
+    private static func writePreferences(_ requested: Preferences, updating: Bool) throws {
+        var next = requested
+        try next.defaults.validate(template: true)
+        next.revision = UUID()
+        next.initialized = true
+        if try !exists(markerKey, settings: true) {
+            var marker = try query(markerKey, settings: true)
+            marker[kSecAttrLabel as String] = "Keydish initialized"
+            marker[kSecValueData as String] = Data([1])
+            try check(SecItemAdd(marker as CFDictionary, nil))
+        }
+        let request = try query(settingsKey, settings: true)
+        let fields: [String: Any] = [
+            kSecAttrLabel as String: "Keydish permissions",
+            kSecValueData as String: try JSONEncoder().encode(next)
+        ]
+        if updating {
+            try check(SecItemUpdate(request as CFDictionary, fields as CFDictionary))
+        } else {
+            try check(SecItemAdd(request.merging(fields) { _, new in new } as CFDictionary, nil))
+        }
     }
 
     static func configure(_ requested: Preferences, from previous: Preferences) throws {
         try locked {
             guard previous == (try preferences()) else { throw conflict }
-            var next = requested
-            try next.defaults.validate(template: true)
-            next.revision = UUID()
-            next.initialized = true
-            let query = try query(settingsKey, settings: true)
-            let fields: [String: Any] = [
-                kSecAttrLabel as String: "Keydish permissions",
-                kSecValueData as String: try JSONEncoder().encode(next)
-            ]
-            if previous.initialized {
-                try check(SecItemUpdate(query as CFDictionary, fields as CFDictionary))
-            } else {
-                try check(SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil))
+            try writePreferences(requested, updating: previous.initialized)
+        }
+        notify()
+    }
+
+    // Called only by the owner-authenticated recovery action. Never reset valid settings.
+    static func recoverPaused() throws {
+        try locked {
+            do {
+                _ = try preferences()
+                throw conflict
+            } catch let problem as KeydishError where problem.needsRecovery {
+                var restored = Preferences()
+                restored.paused = true
+                restored.create = .deny
+                restored.generate = .deny
+                try writePreferences(restored, updating: exists(settingsKey, settings: true))
             }
         }
         notify()
     }
 
-    static func entries() throws -> [Entry] {
-        var request = try query()
+    // One bounded local Keychain item, separate from credentials and settings.
+    static func activity() throws -> [Activity] {
+        guard let raw = try data("activity", settings: true) else { return [] }
+        return try JSONDecoder().decode([Activity].self, from: raw)
+    }
+
+    static func record(_ event: Activity) throws {
+        try locked {
+            var history = try activity()
+            let updating = !history.isEmpty
+            history.insert(event, at: 0)
+            history = Array(history.prefix(50))
+            let encoder = JSONEncoder()
+            while try encoder.encode(history).count > 12 * 1024 && history.count > 1 {
+                history.removeLast()
+            }
+            let request = try query("activity", settings: true)
+            let fields: [String: Any] = [
+                kSecAttrLabel as String: "Keydish activity",
+                kSecValueData as String: try encoder.encode(history)
+            ]
+            if updating {
+                try check(SecItemUpdate(request as CFDictionary, fields as CFDictionary))
+            } else {
+                try check(SecItemAdd(request.merging(fields) { _, new in new } as CFDictionary, nil))
+            }
+        }
+    }
+
+    fileprivate static func isProjectID(_ id: String) -> Bool {
+        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    // Apply the same checks to the public index and the copy authenticated by
+    // the sealed value. A project may have moved since the entry was created.
+    private static func decode(_ raw: Data?, account: String) -> Entry? {
+        guard let raw, let entry = try? JSONDecoder().decode(Entry.self, from: raw),
+              isValid(entry.name), account.utf8.elementsEqual(entry.id.utf8),
+              entry.signing ? entry.publicKey?.count == 32 && !entry.isLogin : entry.publicKey == nil,
+              entry.isLogin || entry.permissions.delivery != .username,
+              (try? entry.permissions.validate(signing: entry.signing)) != nil else { return nil }
+        let p = entry.permissions
+        if entry.project.root != nil {
+            guard isProjectID(entry.project.id) else { return nil }
+        } else if entry.project != .global { return nil }
+        let paths = [entry.project.root, p.program?.path, p.folder, p.trusted?.path, p.trusted?.scope?.folder]
+        for path in paths.compactMap({ $0 }) {
+            guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
+        }
+        if let scope = p.trusted?.scope {
+            guard scope.argumentCount >= 0, scope.variableCount >= 0, scope.parent.pid > 1,
+                  scope.parent.seconds > 0, scope.parent.microseconds < 1_000_000,
+                  p.trusted?.issuedAt != nil, p.trusted?.startTicks != nil else { return nil }
+        } else if p.trusted?.issuedAt != nil || p.trusted?.startTicks != nil { return nil }
+        for date in [p.deadline, p.trusted?.issuedAt].compactMap({ $0 }) {
+            guard (Date.distantPast...Date.distantFuture).contains(date) else { return nil }
+        }
+        return entry
+    }
+
+    private static func rows(_ account: String? = nil) throws -> [[String: Any]] {
+        var request = try query(account)
         request[kSecReturnAttributes as String] = true
         request[kSecMatchLimit as String] = kSecMatchLimitAll
         var result: CFTypeRef?
@@ -161,50 +280,160 @@ enum KeychainStore {
         if status == errSecItemNotFound { return [] }
         try check(status)
         guard let rows = result as? [[String: Any]] else { throw denied("Could not read entry names.") }
-        return try rows.map { row -> Entry in
-            guard let raw = row[kSecAttrGeneric as String] as? Data,
-                  let entry = try? JSONDecoder().decode(Entry.self, from: raw),
-                  row[kSecAttrAccount as String] as? String == entry.name, isValid(entry.name) else {
-                throw denied("A permission record is unreadable. Access is blocked.")
-            }
-            try entry.permissions.validate()
-            return entry
-        }.sorted { $0.name < $1.name }
+        return rows
     }
 
-    static func entry(_ name: String, forAgent: Bool = false) throws -> Entry {
+    private static func index(_ account: String) throws -> Data? {
+        let matches = try rows(account)
+        guard !matches.isEmpty else { throw missing }
+        guard matches.count == 1, matches[0][kSecAttrAccount as String] as? String == account else { throw conflict }
+        return matches[0][kSecAttrGeneric as String] as? Data
+    }
+
+    // This service uses the file-based macOS Keychain. Suppress its legacy
+    // dialogs for the entire synchronous scan, then restore the previous mode.
+    @MainActor static func inventory() throws -> (entries: [Entry], damaged: [DamagedEntry]) {
+        var previous = DarwinBoolean(false)
+        try check(SecKeychainGetUserInteractionAllowed(&previous))
+        try check(SecKeychainSetUserInteractionAllowed(false))
+        defer { SecKeychainSetUserInteractionAllowed(previous.boolValue) }
+        var entries = [Entry](), damaged = [DamagedEntry]()
+        let groups = Dictionary(grouping: try rows()) { $0[kSecAttrAccount as String] as? String ?? "" }
+        for (account, matches) in groups {
+            let raw = matches[0][kSecAttrGeneric as String] as? Data
+            // Compare the exact bytes without opening the protected value.
+            // An unreadable or ambiguous item must not hide its neighbors.
+            var sealed: Data?
+            if matches.count == 1, !account.isEmpty, let bytes = try? data(account),
+               let box = try? PropertyListDecoder().decode(ProtectedValue.self, from: bytes),
+               let entry = decode(box.metadata, account: account) {
+                if box.metadata == raw {
+                    entries.append(entry)
+                    continue
+                }
+                sealed = bytes
+            }
+            damaged.append(DamagedEntry(id: account, index: raw, sealed: sealed))
+        }
+        entries.sort { ($0.project.description, $0.name) < ($1.project.description, $1.name) }
+        damaged.sort { $0.id < $1.id }
+        return (entries, damaged)
+    }
+
+    static func entry(_ name: String, project: Project, forAgent: Bool = false) throws -> Entry {
         try validate(name)
-        guard let entry = try entries().first(where: { $0.name == name }),
-              !forAgent || entry.permissions.available else { throw missing }
+        let account = project.account(name)
+        guard let entry = decode(try index(account), account: account),
+              entry.project == project else { throw denied("Entry permissions are unreadable. Review this entry in Keydish.") }
+        guard !forAgent || entry.permissions.available else { throw missing }
+        // A preview must not report permission based on a mismatched index.
+        if forAgent { _ = try record(for: entry) }
         return entry
     }
 
-    // The protected payload repeats the policy and revision. Never release data
-    // or accept a mutation based on stale or inconsistent metadata.
-    static func load(_ entry: Entry) throws -> Credential {
-        guard let bytes = try data(entry.name),
-              let payload = try? JSONDecoder().decode(Payload.self, from: bytes),
-              payload.entry == entry, payload.entry.isLogin == (payload.credential.username != nil)
-        else { throw conflict }
-        return try Credential(username: payload.credential.username, value: payload.credential.value)
+    private static func record(for entry: Entry) throws -> ProtectedValue {
+        guard let bytes = try data(entry.id),
+              let box = try? PropertyListDecoder().decode(ProtectedValue.self, from: bytes),
+              try index(entry.id) == box.metadata,
+              decode(box.metadata, account: entry.id) == entry else { throw conflict }
+        return box
+    }
+
+    static func publicKey(_ entry: Entry) throws -> Data {
+        guard entry.signing, let key = entry.publicKey else { throw conflict }
+        _ = try record(for: entry)
+        return key
+    }
+
+    static func load(_ entry: Entry, context: LAContext? = nil) throws -> Credential {
+        let box = try record(for: entry)
+        return try verifiedCredential(box, entry, context: context)
+    }
+
+    private static func verifiedCredential(_ box: ProtectedValue, _ entry: Entry, context: LAContext?) throws -> Credential {
+        guard entry.permissions.readGate == .allow || context != nil else {
+            throw denied("Unlock this entry with owner authentication.")
+        }
+        let item = try box.open(context: context)
+        guard item.signing == entry.signing, entry.isLogin == (item.username != nil),
+              try LocalKeys.publicKey(for: item) == entry.publicKey else { throw conflict }
+        return try Credential(username: item.username, value: item.value, signing: item.signing)
+    }
+
+    // Only the app's owner-authenticated repair action calls this. Verify the
+    // exact sealed snapshot outside the lock, then recheck both copies under
+    // the lock. Restore only the index, preserving all permissions and grants.
+    static func repair(_ damaged: DamagedEntry, context: LAContext) throws {
+        let prefs = try preferences()
+        guard prefs.initialized, let bytes = damaged.sealed,
+              let box = try? PropertyListDecoder().decode(ProtectedValue.self, from: bytes),
+              let entry = decode(box.metadata, account: damaged.id),
+              damaged.index != box.metadata else { throw conflict }
+        _ = try verifiedCredential(box, entry, context: context)
+        try locked {
+            guard try preferences() == prefs, try index(entry.id) == damaged.index,
+                  try data(entry.id) == bytes else { throw conflict }
+            let attributes = [kSecAttrGeneric as String: box.metadata]
+            try check(SecItemUpdate(try query(entry.id) as CFDictionary, attributes as CFDictionary))
+        }
+        notify()
+    }
+
+    // The owner has authenticated in the app. Confirm the new revision and
+    // policy from the Keychain before the UI reports a completed change.
+    static func changePermissions(_ prior: Entry, to requested: Permissions, context: LAContext) throws {
+        var next = requested
+        next.trusted = nil
+        try locked {
+            let credential = try load(prior, context: context)
+            try save(prior.name, credential, next, replacing: prior)
+            let saved = try entry(prior.name, project: prior.project)
+            guard saved.revision != prior.revision, saved.permissions == next else { throw conflict }
+            _ = try record(for: saved)
+        }
+        notify()
     }
 
     // Writers hold locked() and verify the previous snapshot immediately before writing.
-    static func save(_ name: String, _ credential: Credential, _ permissions: Permissions, replacing prior: Entry? = nil) throws {
-        try permissions.validate()
-        if let prior {
-            guard prior.name == name else { throw conflict }
-            _ = try load(prior)
+    static func save(_ name: String, _ credential: Credential, _ requested: Permissions, replacing prior: Entry? = nil,
+                     project: Project? = nil, remembering: CommandGrant? = nil) throws {
+        try validate(name)
+        // Every write revokes prior consent. Only a fresh Remember & Run may supply a grant.
+        var permissions = requested
+        permissions.trusted = remembering
+        try permissions.validate(signing: credential.signing)
+        // Read legacy signing policies for owner review, but never write one.
+        if credential.signing {
+            guard permissions.use == .ask || permissions.use == .blocked,
+                  permissions.remove != .allow else {
+                throw denied("Signing keys require owner approval for signing and removal.")
+            }
         }
-        let request = try query(name)
-        let entry = Entry(name: name, isLogin: credential.username != nil, permissions: permissions)
+        guard let scope = prior?.project ?? project, project == nil || project == scope else { throw conflict }
+        if let prior {
+            guard prior.name == name, prior.signing == credential.signing else { throw conflict }
+            if credential.signing {
+                guard try LocalKeys.publicKey(for: credential) == prior.publicKey else {
+                    throw denied("Signing keys cannot be replaced.")
+                }
+            }
+            _ = try record(for: prior)
+        }
+        let entry = Entry(name: name, project: scope, isLogin: credential.username != nil,
+                          signing: credential.signing, publicKey: try LocalKeys.publicKey(for: credential),
+                          permissions: permissions)
+        let metadata = try JSONEncoder().encode(entry)
+        let box = try ProtectedValue(credential, metadata: metadata, gate: permissions.readGate)
+        let request = try query(entry.id)
         guard entry.isLogin || permissions.delivery != .username else { throw denied("Username access requires a login.") }
         let attributes: [String: Any] = [
-            kSecAttrLabel as String: "Keydish · \(name)",
+            kSecAttrLabel as String: "Keydish · \(scope.label) · \(name)",
             kSecAttrDescription as String: "Keydish \(entry.kind.lowercased())",
-            kSecAttrGeneric as String: try JSONEncoder().encode(entry),
-            kSecValueData as String: try JSONEncoder().encode(Payload(entry: entry, credential: credential))
+            kSecAttrGeneric as String: metadata,
+            kSecValueData as String: try PropertyListEncoder().encode(box)
         ]
+        let prefs = try preferences()
+        if !prefs.initialized { try writePreferences(prefs, updating: false) }
         if prior != nil {
             try check(SecItemUpdate(request as CFDictionary, attributes as CFDictionary))
         } else {
@@ -213,7 +442,7 @@ enum KeychainStore {
     }
 
     static func remove(_ entry: Entry) throws {
-        _ = try load(entry)
-        try check(SecItemDelete(try query(entry.name) as CFDictionary))
+        _ = try record(for: entry)
+        try check(SecItemDelete(try query(entry.id) as CFDictionary))
     }
 }

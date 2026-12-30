@@ -10,4 +10,6 @@ Use a disposable entry with a made-up value. Leave out real credentials, verific
 
 ## Scope
 
-This developer preview is built from source. Please check the latest `main` branch if you can do so safely. The [security overview](README.md#what-the-controls-protect) explains which checks the app and CLI perform and what happens once a program receives a credential.
+Include the installed version, build number and whether you built from source or used an official download. Vault operations and the CLI work offline. Approved programs may use the network. Signing, automation and human-only access have different security boundaries. The [security overview](README.md#what-the-controls-protect) explains which checks the app and CLI perform and what happens once a program receives a credential.
+
+The official Mac app can check for updates on request or with permission. The update service sees ordinary HTTPS request metadata, including an IP address and user agent. Sparkle requires signed release information bound to the Keydish bundle identifier and verifies the archive signature before extraction. System profiling is disabled. A separate download code authorizes access to official builds. Never include a receipt code or request headers in a report. A lost code or unavailable update service cannot lock a local vault.
