@@ -1,7 +1,9 @@
-"""Use unique disposable items and verify the real installed CLI across process boundaries."""
+"""Use unique disposable items and verify the isolated CLI across process boundaries."""
 from pathlib import Path
 from subprocess import run, PIPE
 import sys, os, secrets, tempfile
+if "AV_TEST_ID" not in os.environ or Path(sys.argv[1]).name != "fixture":
+    sys.exit("Run ./Tests/test.sh to use an isolated test service.")
 tool = str(Path(sys.argv[1]).expanduser().absolute())
 prefix = "av-test-" + secrets.token_hex(10)
 name, second, absent = prefix, prefix + "-key", prefix + "-absent"

@@ -23,7 +23,7 @@ struct VaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         Window("Agent Vault", id: "vault") { VaultView() }
-            .defaultSize(width: 650, height: 470)
+            .defaultSize(width: 720, height: 525)
             .windowResizability(.contentMinSize)
             .restorationBehavior(.disabled)
             .commands { CommandGroup(replacing: .newItem) {} }
@@ -65,7 +65,7 @@ final class Display: ObservableObject {
     func reveal(_ entry: Entry) {
         cancel()
         let context: LAContext
-        do { context = try Fingerprint.context() }
+        do { context = try entry.permissions.reveal.context() }
         catch { self.error = error.localizedDescription; return }
         attempt = context
         authenticating = true
@@ -75,14 +75,14 @@ final class Display: ObservableObject {
                 if attempt === context { attempt = nil; authenticating = false }
             }
             do {
-                guard try await context.evaluatePolicy(Fingerprint.policy,
+                guard try await context.evaluatePolicy(entry.permissions.reveal.policy,
                     localizedReason: "Reveal \(entry.name) in Agent Vault for 15 seconds.") else { return }
                 // Wait briefly for the system authentication panel to hand focus back.
                 for _ in 0..<8 where !NSApp.isActive || NSApp.keyWindow == nil {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 guard attempt === context, NSApp.isActive, NSApp.keyWindow != nil else { return }
-                visible = VisibleValue(name: entry.name, credential: try Vault.load(entry.name))
+                visible = VisibleValue(name: entry.name, credential: try Vault.load(entry))
                 timeout = Task { @MainActor [weak self] in
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                     self?.hide()
@@ -104,15 +104,109 @@ struct VaultView: View {
     @State private var search = ""
     @State private var edit: EditRequest?
     @State private var deleting: Entry?
+    @State private var configuring: Entry?
+    @State private var preferences = Preferences()
+    @State private var showingDefaults = false
+    @State private var busy = false
+    @State private var ready = false
     private var filtered: [Entry] {
         search.isEmpty ? entries : entries.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
     private func refresh() {
-        do { entries = try Vault.entries() } catch { display.error = error.localizedDescription }
+        do {
+            entries = try Vault.entries()
+            preferences = try Vault.preferences()
+            ready = true
+        } catch {
+            display.cancel()
+            entries = []
+            ready = false
+            display.error = error.localizedDescription
+        }
     }
     private func newEntry() {
         display.cancel()
         edit = EditRequest(entry: nil)
+    }
+
+    private func changePause() {
+        display.cancel()
+        busy = true
+        let previous = preferences
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                if previous.paused { try await previous.admin.authorize("Resume local command access to Agent Vault?") }
+                var next = previous
+                next.paused.toggle()
+                try Vault.configure(next, from: previous)
+                refresh()
+            } catch { display.error = error.localizedDescription }
+        }
+    }
+
+    private func remove(_ target: Entry) {
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                try await target.permissions.admin.authorize("Permanently remove \(target.name) from Agent Vault?")
+                try Vault.locked { try Vault.remove(target) }
+                Vault.notify()
+                refresh()
+            } catch { display.error = error.localizedDescription }
+        }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 12) {
+            Button(action: changePause) {
+                Label(preferences.paused ? "Resume Agents" : "Pause Agents",
+                      systemImage: preferences.paused ? "play.circle.fill" : "pause.circle")
+            }
+            if preferences.paused {
+                Text("New command requests are blocked.").foregroundStyle(.orange)
+            } else {
+                HStack(spacing: 5) {
+                    Text("New entries").foregroundStyle(.secondary)
+                    Label(preferences.defaults.use.label, systemImage: preferences.defaults.use.symbol)
+                }
+            }
+            Spacer()
+            Button {
+                display.cancel()
+                showingDefaults = true
+            } label: { Label("Defaults", systemImage: "slider.horizontal.3") }
+            .keyboardShortcut(",")
+        }.font(.callout).controlSize(.regular).padding(.horizontal, 18).padding(.vertical, 13)
+    }
+
+    @ViewBuilder private var defaultsEditor: some View {
+        let previous = preferences
+        PermissionEditor(title: "Vault Defaults", original: previous.defaults, isLogin: false,
+                         create: previous.create) { updated, create in
+            let needsApproval = try previous.initialized || !Vault.entries().isEmpty
+            if needsApproval {
+                try await previous.admin.authorize("Change default permissions in Agent Vault?")
+            }
+            var requested = previous
+            requested.create = create
+            requested.defaults = updated
+            try Vault.configure(requested, from: previous)
+            refresh()
+        }
+    }
+
+    private func rulesEditor(_ entry: Entry) -> some View {
+        PermissionEditor(title: entry.name, original: entry.permissions, isLogin: entry.isLogin) { next, _ in
+            try await entry.permissions.admin.authorize("Change permissions for \(entry.name) in Agent Vault?")
+            try Vault.locked {
+                let credential = try Vault.load(entry)
+                try Vault.save(entry.name, credential, next, replacing: entry)
+            }
+            Vault.notify()
+            refresh()
+        }
     }
 
     @ViewBuilder private var emptyView: some View {
@@ -167,21 +261,20 @@ struct VaultView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if entries.isEmpty {
+            if !ready {
+                ContentUnavailableView("Vault unavailable", systemImage: "lock.slash")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if entries.isEmpty {
                 emptyView
             } else {
                 searchBar
                 results
             }
             Divider()
-            HStack(spacing: 8) {
-                Label("Touch ID to reveal", systemImage: "touchid")
-                Spacer()
-                Text("Local commands can use all entries without approval.")
-                    .multilineTextAlignment(.trailing)
-            }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 20).padding(.vertical, 14)
+            footer.disabled(!ready)
         }
-        .frame(minWidth: 560, minHeight: 365)
+        .frame(minWidth: 620, minHeight: 365)
+        .disabled(busy)
         .onAppear { refresh() }
         .onDisappear { display.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
@@ -189,23 +282,25 @@ struct VaultView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in display.hide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in display.cancel() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in display.cancel() }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: .init("com.rgbjoy.agent-vault.changed"))) { _ in
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Vault.changed)) { _ in
             display.cancel()
             refresh()
         }
         .sheet(item: $edit) { request in
-            Editor(entry: request.entry) { edit = nil; search = ""; refresh() }
+            Editor(entry: request.entry, defaults: preferences.defaults) { edit = nil; search = ""; refresh() }
         }
+        .sheet(item: $configuring) { entry in rulesEditor(entry) }
+        .sheet(isPresented: $showingDefaults) { defaultsEditor }
         .alert("Cannot complete request", isPresented: Binding(get: { display.error != nil }, set: { if !$0 { display.error = nil } })) {
             Button("OK") { display.error = nil }
         } message: { Text(display.error ?? "") }
         .alert("Remove this entry?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
             Button("Remove", role: .destructive) {
-                do { try Vault.remove(target.name); refresh() } catch { display.error = error.localizedDescription }
+                remove(target)
             }
             Button("Cancel", role: .cancel) {}
         } message: { target in
-            Text("This permanently removes \(target.name) from Agent Vault. It won’t revoke it at the provider.")
+            Text("Removing \(target.name) permanently deletes it from this Mac. It stays active at the provider.")
         }
     }
 
@@ -219,15 +314,26 @@ struct VaultView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(entry.name).font(.system(.body, design: .monospaced).weight(.medium))
                         .lineLimit(1).truncationMode(.middle).help(entry.name)
-                    Text(entry.kind).font(.caption).foregroundStyle(.secondary)
+                    let limits = entry.permissions.summary(login: entry.isLogin)
+                    Text(limits.isEmpty ? entry.kind : "\(entry.kind)  ·  \(limits)")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).help(limits)
                 }
                 Spacer()
+                TimelineView(.periodic(from: .now, by: 15)) { time in
+                    Button { display.cancel(); configuring = entry } label: {
+                        Label(entry.permissions.state(at: time.date), systemImage: entry.permissions.use.symbol)
+                    }.help("Edit command access and permissions")
+                }
                 Button {
                     if shown { display.hide() } else { display.reveal(entry) }
                 } label: {
-                    Label(shown ? "Hide" : "Reveal", systemImage: shown ? "eye.slash" : "touchid")
-                }.disabled(display.authenticating)
+                    let gate = entry.permissions.reveal
+                    Label(shown ? "Hide" : (gate == .deny ? "Hidden" : "Reveal"),
+                          systemImage: shown || gate == .deny ? "eye.slash" : (gate == .touch ? "touchid" : "lock"))
+                }.disabled(display.authenticating || entry.permissions.reveal == .deny)
+                    .help("Reveal · \(entry.permissions.reveal.label)")
                 Menu {
+                    Button("Permissions…") { display.cancel(); configuring = entry }
                     Button("Replace…") { display.cancel(); edit = EditRequest(entry: entry) }
                     Button("Remove…", role: .destructive) { display.cancel(); deleting = entry }
                 } label: {

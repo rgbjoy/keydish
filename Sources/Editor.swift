@@ -5,6 +5,16 @@ struct Editor: View {
     @Environment(\.dismiss) private var dismiss
     let entry: Entry?
     let finished: () -> Void
+    @State private var rules: Permissions
+    @State private var customize = false
+    @State private var saving = false
+
+    init(entry: Entry?, defaults: Permissions, finished: @escaping () -> Void) {
+        self.entry = entry
+        self.finished = finished
+        _rules = State(initialValue: entry?.permissions ?? defaults)
+    }
+
     @State private var name = ""
     @State private var login = false
     @State private var username = ""
@@ -35,7 +45,7 @@ struct Editor: View {
                     TextField("e.g. appstore.connect", text: $name).focused($focused, equals: .name)
                     Text(!name.isEmpty && !Vault.isValid(name)
                          ? "Start with a lowercase letter or number. Use a–z, 0–9, dot, dash or underscore, up to 64 characters."
-                         : "Agents can see this name. Keep it free of private information.")
+                         : "Use a short label without private information.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -62,8 +72,23 @@ struct Editor: View {
                     }
                 }
             }
-            Label("Commands running as you can use this without approval. Touch ID protects Reveal in this app.", systemImage: "info.circle")
-                .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+            if entry == nil {
+                Divider()
+                VStack(alignment: .leading, spacing: 9) {
+                    UsePicker(rules: $rules, template: false)
+                    let summary = rules.summary(login: isLogin)
+                    if !summary.isEmpty && rules.available {
+                        Text(summary).font(.callout).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack {
+                        Text("Reveal · \(rules.reveal.label)").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("More Permissions…") { customize = true }
+                    }.font(.callout).controlSize(.regular)
+                }
+            } else {
+                Text("This keeps existing permissions, timers and use counts.").foregroundStyle(.secondary)
+            }
             if let error {
                 Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
@@ -75,7 +100,16 @@ struct Editor: View {
             }
         }
         .textFieldStyle(.roundedBorder).autocorrectionDisabled().controlSize(.large)
-        .padding(24).frame(width: 440)
+        .padding(24).frame(width: 470)
+        .disabled(saving).interactiveDismissDisabled(saving)
+        .onChange(of: login) {
+            if !login && rules.delivery == .username { rules.delivery = .both }
+        }
+        .sheet(isPresented: $customize) {
+            PermissionEditor(title: "Permissions", original: rules, isLogin: isLogin, draft: true) { next, _ in
+                rules = next
+            }
+        }
         .onAppear { focused = entry == nil ? .name : .value }
         .onDisappear { value = ""; imported = nil; username = "" }
     }
@@ -103,13 +137,24 @@ struct Editor: View {
 
     private func save() {
         guard valid else { return }
-        do {
-            var user: String?
-            if isLogin { user = username.isEmpty ? try Vault.load(label).username : username }
-            let item = try Credential(username: user, value: imported ?? value)
-            try Vault.save(label, item, replacing: entry != nil)
-            value = ""; imported = nil; username = ""
-            finished()
-        } catch { self.error = (error as? VaultError)?.message ?? "Could not save this entry." }
+        saving = true
+        Task { @MainActor in
+            defer { saving = false }
+            do {
+                if let entry { try await entry.permissions.admin.authorize("Replace \(entry.name) in Agent Vault?") }
+                try Vault.locked {
+                    var user: String?
+                    if isLogin {
+                        if let entry, username.isEmpty { user = try Vault.load(entry).username }
+                        else { user = username }
+                    }
+                    let item = try Credential(username: user, value: imported ?? value)
+                    try Vault.save(label, item, entry?.permissions ?? rules.issued(), replacing: entry)
+                }
+                Vault.notify()
+                value = ""; imported = nil; username = ""
+                finished()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }

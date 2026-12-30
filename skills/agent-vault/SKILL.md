@@ -5,7 +5,7 @@ description: Store or rotate a reusable local secret on this Mac, or use an exis
 
 # Agent Vault
 
-Use `~/.local/bin/agent-vault` on this Mac. Check `agent-vault has NAME` first (exit 4 means absent). Use `agent-vault list` only if you need to locate an entry. Names and types are visible. Pick nonsecret lowercase labels like `project.service`.
+Use `~/.local/bin/agent-vault` on this Mac. Check `agent-vault has NAME` first (exit 4 means absent or private). Use `agent-vault list` only if you need to locate an entry. Listings include visible names and types. Unlisted entries may still be available by name. Pick nonsecret lowercase labels like `project.service`.
 
 ## Use a saved entry
 
@@ -15,7 +15,12 @@ Pass only the needed fields to a trusted command for the user's requested task. 
 - For an environment variable, use `agent-vault run --env API_TOKEN=NAME -- /absolute/path/to/tool ARGS`.
 - For a login, use `agent-vault run --user LOGIN=NAME --env PASSWORD=NAME -- /absolute/path/to/tool ARGS`. You can combine several bindings.
 
-Never print, extract, encode, log or put secrets in command arguments, prompts, code, environment files or commits. Avoid debug output. Output filtering only masks exact values. If the user wants to see a credential, have them use Reveal in the Mac app with Touch ID.
+Use `agent-vault permissions NAME` to see limits and `agent-vault check` with the same arguments as `run` to check without launching or spending a grant. A one-run grant is spent on launch even if the program fails. Do not probe with a dummy launch.
+
+- For unattended tasks, use `agent-vault --no-prompt run …`. A preflight status of 5 means blocked. Status 6 means the user needs to review the request in the native dialog. An interactive `run` can present that dialog when appropriate.
+- Respect denials, expired grants, folder limits and delivery rules. Do not change programs, overwrite entries or request a fresh credential to work around them. Report the specific limitation. After a launch the exit status belongs to the child.
+
+Never print, extract, encode, log or put secrets in command arguments, prompts, code, environment files or commits. Avoid debug output. Output filtering only masks exact values. If the user wants to see a credential, direct them to Reveal in the Mac app if their policy allows it.
 
 ## Store or change a credential
 
@@ -29,4 +34,4 @@ agent-vault add NAME --stdin --user-file "$user_file" < "$password_file"
 agent-vault has NAME
 ```
 
-Input is exact UTF-8 including newlines. Use `replace` for a requested rotation. It preserves the username by default. Use `remove NAME --confirm` only for explicit deletion. Keep the existing item if saving fails. Verify with `has` or the intended operation, without displaying the credential.
+New entries inherit the Mac app defaults. If unattended access is the default, add `--access once` or `--access 15m` when the user requests a narrower grant. Keep approval, replacement and removal permissions separate. Input is exact UTF-8 including newlines. Use `replace` for a requested rotation. It preserves the username by default. Use `remove NAME --confirm` only for explicit deletion. Keep the existing item if saving fails. Verify with `has` or the intended operation, without displaying the credential.

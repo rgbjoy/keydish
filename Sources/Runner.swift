@@ -89,35 +89,91 @@ struct Invocation {
         throw VaultError("Command not found or not executable.", status: 127)
     }
 
-    func run() throws -> Int32 {
+    private struct Plan: Equatable {
+        let prefs: Preferences
+        let entries: [Entry]
+        let path: String
+        let folder: String
+        let gate: Gate
+    }
+
+    private func plan() throws -> Plan {
+        let prefs = try Vault.preferences()
+        try prefs.requireActive()
+        let path = try canonical(executable().path)
+        let folder = try canonical(".")
+        let names = Set(bindings.map(\.name) + [input].compactMap { $0 }).sorted()
+        let entries = try names.map { try Vault.entry($0, forAgent: true) }
+        let gates = try entries.map { entry in
+            let selected = bindings.filter { $0.name == entry.name }
+            let user = selected.contains(where: \.username)
+            if user && !entry.isLogin { throw VaultError("This entry has no username.") }
+            return try entry.permissions.check(Request(path: path, folder: folder, input: input == entry.name,
+                environment: selected.contains { !$0.username }, user: user))
+        }
+        return Plan(prefs: prefs, entries: entries, path: path, folder: folder, gate: Gate.strictest(gates))
+    }
+
+    private func review(_ request: Plan) -> String {
+        var lines = ["Program  " + String(reflecting: request.path), "Folder   " + String(reflecting: request.folder)]
+        if let input { lines.append("stdin    \(input)") }
+        for item in bindings { lines.append("\(item.variable) ← \(item.name) (\(item.username ? "username" : "value"))") }
+        for (position, value) in command.dropFirst().enumerated() { lines.append("arg \(position+1)    " + String(reflecting: value)) }
+        if request.entries.contains(where: { $0.permissions.use == .once }) { lines.append("This spends a one-run grant.") }
+        return lines.joined(separator: "\n")
+    }
+
+    func run(interactive: Bool, checkOnly: Bool) throws -> Int32 {
+        let before = try plan()
+        if checkOnly {
+            guard before.gate == .allow else { throw VaultError("Approval required (\(before.gate.label)).", status: 6) }
+            print("Allowed. No command ran and no grant was spent.")
+            return 0
+        }
+        let reviewedProgram = before.gate == .allow ? nil : try Program(before.path)
+        try Approval.request(before.gate, action: "Allow \(URL(fileURLWithPath: before.path).lastPathComponent) to use \(before.entries.count) vault \(before.entries.count == 1 ? "entry" : "entries")?",
+                             detail: review(before), interactive: interactive)
         let process = Process()
-        process.executableURL = try executable()
-        process.arguments = Array(command.dropFirst())
-        var env = ProcessInfo.processInfo.environment
-        var loaded: [String: Credential] = [:]
-        func record(_ name: String) throws -> Credential {
-            if let existing = loaded[name] { return existing }
-            let item = try Vault.load(name)
-            loaded[name] = item
-            return item
-        }
-        for binding in bindings {
-            let item = try record(binding.name)
-            if binding.username {
-                guard let user = item.username else { throw VaultError("This entry has no username.") }
-                env[binding.variable] = user
-            } else {
-                env[binding.variable] = item.value
-            }
-        }
-        let bytes = try input.map { Data(try record($0).value.utf8) }
-        let redact = loaded.values.flatMap { [$0.value, $0.username].compactMap { $0 } }
-        process.environment = env
         let out = Pipe(), err = Pipe(), source = Pipe()
         process.standardOutput = out
         process.standardError = err
-        if bytes != nil { process.standardInput = source }
-        do { try process.run() } catch { throw VaultError("Could not launch the command.", status: 126) }
+        if input != nil { process.standardInput = source }
+
+        let (bytes, redact): (Data?, [String]) = try Vault.locked {
+            let current = try plan()
+            guard before == current else { throw Vault.conflict }
+            if let reviewedProgram, reviewedProgram != (try Program(current.path)) { throw Vault.conflict }
+            let loaded = try Dictionary(uniqueKeysWithValues: current.entries.map { ($0.name, try Vault.load($0)) })
+            var redact: [String] = []
+            var env = ProcessInfo.processInfo.environment
+            for binding in bindings {
+                guard let item = loaded[binding.name],
+                      let value = binding.username ? item.username : item.value else { throw Vault.conflict }
+                env[binding.variable] = value
+                redact.append(value)
+            }
+            let bytes = try input.map { name -> Data in
+                guard let item = loaded[name] else { throw Vault.conflict }
+                redact.append(item.value)
+                return Data(item.value.utf8)
+            }
+            process.executableURL = URL(fileURLWithPath: current.path)
+            process.arguments = Array(command.dropFirst())
+            process.environment = env
+            // Spend before launching. A failure can burn a grant but never restore one.
+            for entry in current.entries where entry.permissions.use == .once {
+                guard let credential = loaded[entry.name] else { throw Vault.conflict }
+                var next = entry.permissions
+                next.consumed = true
+                try Vault.save(entry.name, credential, next, replacing: entry)
+                Vault.notify()
+            }
+            guard current.entries.allSatisfy({ ($0.permissions.deadline ?? .distantFuture) > Date() }) else {
+                throw denied("The time limit has expired.")
+            }
+            do { try process.run() } catch { throw VaultError("Could not launch the command.", status: 126) }
+            return (bytes, redact)
+        }
 
         // Pump all three pipes concurrently so large writes cannot deadlock.
         signal(SIGPIPE, SIG_IGN)

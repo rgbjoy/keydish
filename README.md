@@ -1,48 +1,64 @@
 # Agent Vault
 
-Agent Vault is a SwiftUI app and command-line tool for sharing credentials with local agents on macOS. Both use the same Swift executable and the Mac’s Keychain. There’s no background service or network listener.
+A native SwiftUI app and command-line tool for sharing credentials with trusted programs on a Mac. Add a secret once. Let agents ask for it by name, run a command with it once, or use it within limits you choose. The app uses the local login Keychain. It has no account, server, background listener or network proxy.
 
-Open **Agent Vault** in your Applications folder or type `agent-vault` in Terminal. To run it from source, see [Local build](#local-build).
+This is a local developer build for Apple silicon Macs running macOS 15 or later. See the [product notes](PRODUCT.md) for the intended audience, comparable tools and release work.
 
-## Add a credential
+## Build and install
 
-1. Click **Add Secret**. Choose **Secret** for a token or private key, or **Login** for a username and password.
-2. Pick a name like `project.deploy`. Local agents can list names and entry types. Keep private information out of names.
-3. Enter the value or use **Import File** for a UTF-8 text file up to 12 KiB. Import leaves the original in place. Click **Save**.
+Install Xcode and Python 3. From the project root, run the following commands.
 
-**Reveal** requires a fresh [Touch ID check](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthenticationwithbiometrics). The app hides values after 15 seconds and when the window loses focus. If Touch ID is unavailable, Reveal stays locked. Use the row menu to replace or remove a credential. Removing an entry leaves the credential active at its issuer.
+```sh
+./build.sh
+./Tests/test.sh
+./install.sh
+open "$HOME/Applications/Agent Vault.app"
+```
 
-## Let a local agent use a secret
+The build script compiles and signs a local app in `build/`. The tests compile a separate command using a disposable Keychain service. Only the test suite needs Python. The installer copies the app to your Applications folder and links `~/.local/bin/agent-vault`. Add that directory to your PATH if needed. Point agents at the [shared skill](skills/agent-vault/SKILL.md) or copy its folder to the agent's skills directory.
 
-Ask the agent to use the entry by name for a particular task. For example, “Use project.deploy for this project's status check.” The [Agent Vault skill](skills/agent-vault/SKILL.md) explains the commands and how to handle private input. A new session may be needed to load the skill. Local agents need access to the executable and your login keychain.
+The installer refuses to overwrite an existing app or an unrelated command. The original 1.0.0 prototype uses a different Keychain service. Quit it and use `./install.sh --upgrade-empty-v1` only for an empty vault. The script checks the version and entry count and keeps the old app under `~/.local/share/agent-vault/backups`. Keep any installation holding real credentials. A new locally signed binary may need Keychain approval. No automatic migration is provided.
+
+## Choose the access each secret needs
+
+Click **Add Secret**. Use **Login** for a username and password, or **Secret** for a token or key. A name such as `project.deploy` is metadata. Keep private details out of names. Import accepts UTF-8 files up to 12 KiB and leaves the original in place.
+
+| Agent access | What happens |
+| --- | --- |
+| App only | Commands cannot list, use, replace or remove this entry. |
+| Ask every time | Review the requested program, folder, arguments and bindings, then authenticate for that launch. This is the fresh-install default. |
+| One run | The first eligible launch spends the grant, even if the program fails. Reauthorize it in the app. |
+| Time limit | Allow launches for 5 or 15 minutes, 1 hour, 8 hours or 24 hours. The timer starts when saved. |
+| Unattended | Allow any matching launch without a prompt. Any process running as you can invoke the tool. |
+
+Open **More Permissions** when adding an entry or click the access label beside an existing entry. **Defaults** sets rules for future entries and controls whether commands can create new ones. **Pause Agents** blocks new credential requests across the vault. Resuming requires owner authentication. Pausing and expiry cannot recall a credential already handed to a running program.
+
+- **Delivery** can limit use to standard input, environment variables, or just the username for a login. You can disable username sharing independently. Hiding an entry from listings still allows requests by its exact name.
+- **Executable** checks the resolved path and a SHA-256 fingerprint. After updating a program, select the new executable again. **Working folder** checks the real current directory and allows subfolders.
+- **Replace** and **Remove** are separate command permissions. Both start at Never. You can require Touch ID, accept Mac authentication, or allow the operation without approval. These permissions are independent of use counts, expiry and program limits. App only overrides them.
+- **Reveal** can require Touch ID only, accept Mac authentication, or stay off. Mac authentication permits the Mac password or other supported unlock methods. The app hides the displayed value after 15 seconds or on loss of focus. Saved rule changes require owner authentication. Only choose Touch ID only on a Mac with usable Touch ID.
+
+## Check a command before it runs
 
 ```sh
 agent-vault doctor
 agent-vault list
 agent-vault has project.deploy
-agent-vault --help
+agent-vault permissions project.deploy
+agent-vault check --stdin project.deploy -- /path/to/trusted-tool
+agent-vault run --stdin project.deploy -- /path/to/trusted-tool
+agent-vault run --env API_TOKEN=project.deploy -- /path/to/trusted-tool
+agent-vault run --user LOGIN=project.login --env PASSWORD=project.login -- /path/to/trusted-tool
 ```
 
-For a trusted program that accepts a secret through standard input, run `agent-vault run --stdin project.deploy -- /path/to/program`. To set a variable for that program, use `agent-vault run --env API_TOKEN=project.deploy -- /path/to/program`. A login also accepts `--user USERNAME=project.login`. Input preserves whitespace, including newlines. A child program may pass environment variables to its descendants.
+Substitute an actual executable. Prefer standard input where supported. `check` evaluates the request without launching, prompting, or using up a grant. Multiple credentials must all pass. The strictest required authentication applies. The tool checks the latest rules again after approval. Review times out after 90 seconds. Authentication has a 60 second limit.
 
-## Security and scope
+For scripts, put `--no-prompt` before the subcommand. Status 4 means unavailable, 5 means blocked, and 6 means approval is needed. Once launched, the child program supplies the exit status. Secret input preserves whitespace and newlines. Run `agent-vault --help` for storage and rotation commands.
 
-- This Mac uses the [local file-based login Keychain](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) for the service `com.rgbjoy.agent-vault.v1`. Username and value are stored together as the protected item data. The app does not enable iCloud sync.
-- All entries permit unattended use. **Any process that can run the tool as you can pass a secret to a command it controls.** Touch ID protects the app's display. It cannot stop a command from saving or transmitting a secret. Use narrowly scoped, revocable credentials with trusted software and prefer standard input. Keep primary passwords and recovery material in your personal password manager.
-- The CLI has no raw output command. It masks literal credential values in the wrapped program’s standard output and error streams. Encoded, partial, transformed, or separately logged values can still escape. Avoid debug logging, untrusted project code, and shells that expand secrets into arguments.
-- This app is separate from T3 Code’s temporary secret files. Enter values directly in the app to avoid creating a T3 secret file.
-- Keep a separate recovery copy of any irreplaceable key. A locked keychain or a changed executable signature can prevent unattended access. The CLI fails if Keychain requires approval.
+## What the controls protect
 
-## Local build
+The app and CLI share one executable. The protected Keychain payload contains the credential, permission record and revision. The CLI checks those against the metadata before delivering a value. Version 2 uses a distinct service so the old command cannot run against the new entries. The application never enables iCloud sync.
 
-The source targets Apple silicon and macOS 15 or later. Install Xcode and run these commands from the project root to build, test and open the local app.
+**A permitted program receives the real credential.** It can copy, transmit or log it. Output filtering masks exact supplied strings in standard output and error. It cannot reliably mask transformed or partial data. Environment variables can reach descendants. The app cannot verify whether a human, Codex or another process started a command. A project folder or executable check does not sandbox the process, pin scripts, constrain arguments, or limit the remote account's privileges. Avoid untrusted programs, shells, hooks and writable tools. Use a narrowly scoped, revocable token. Keep personal account passwords and recovery keys in a personal password manager.
 
-```sh
-./build.sh
-python3 Tests/integration.py "$PWD/build/Agent Vault.app/Contents/MacOS/agent-vault"
-open "$PWD/build/Agent Vault.app"
-```
-
-The build script signs the app locally and leaves any installed copy untouched. Keep the original executable available if replacing it. Keychain may require approval for a new build.
-
-Run `python3 Tests/integration.py "$HOME/.local/bin/agent-vault"` to test the installed command. The suite creates and removes uniquely named synthetic entries. The app itself has no Python dependency.
+The app enforces these rules within its own interface and CLI. It cannot prevent a user with sufficient Keychain access from managing items separately. Deleting a local entry does not revoke the provider's credential. Preserve a secure recovery copy of irreplaceable keys.
