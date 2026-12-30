@@ -182,7 +182,7 @@ struct PermissionEditor: View {
                     if directory { rules.folder = try canonical(url.path) }
                     else { rules.program = try Program(url.path) }
                     error = nil
-                } catch { self.error = (error as? VaultError)?.message ?? "Cannot use the selected path." }
+                } catch { self.error = (error as? KeydishError)?.message ?? "Cannot use the selected path." }
             }
         }
     }

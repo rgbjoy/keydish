@@ -2,7 +2,7 @@ import Foundation
 import LocalAuthentication
 import Security
 
-struct VaultError: LocalizedError {
+struct KeydishError: LocalizedError {
     let message: String
     let status: Int32
     init(_ message: String, status: Int32 = 1) {
@@ -25,7 +25,7 @@ struct Credential: Codable {
 
     static func validate(_ text: String, limit: Int) throws {
         guard !text.isEmpty, text.utf8.count <= limit, !text.utf8.contains(0) else {
-            throw VaultError("Use nonempty text without NUL bytes. The limit is \(limit) UTF-8 bytes.")
+            throw KeydishError("Use nonempty text without NUL bytes. The limit is \(limit) UTF-8 bytes.")
         }
     }
 }
@@ -45,16 +45,16 @@ private struct Payload: Codable {
     let credential: Credential
 }
 
-enum Vault {
+enum KeychainStore {
     // A distinct service prevents old clients from opening new, restricted items.
-    #if VAULT_TESTS
-    private static let service = "com.rgbjoy.agent-vault.tests." + ProcessInfo.processInfo.environment["AV_TEST_ID"]!
+    #if KEYDISH_TESTS
+    private static let service = "com.rgbjoy.keydish.tests." + ProcessInfo.processInfo.environment["KEYDISH_TEST_ID"]!
     #else
-    private static let service = "com.rgbjoy.agent-vault.v2"
+    private static let service = "com.rgbjoy.keydish.v2"
     #endif
     private static let initial = Preferences()
     private static let settingsKey = "preferences"
-    static let changed = Notification.Name("com.rgbjoy.agent-vault.v2.changed")
+    static let changed = Notification.Name("com.rgbjoy.keydish.v2.changed")
     static func notify() {
         DistributedNotificationCenter.default().postNotificationName(changed, object: nil, userInfo: nil, deliverImmediately: true)
     }
@@ -63,12 +63,12 @@ enum Vault {
     // processes. Never hold this lock during authentication or the child's run.
     static func locked<T>(_ work: () throws -> T) throws -> T {
         guard let home = getpwuid(getuid())?.pointee.pw_dir else { throw denied("Home folder unavailable.") }
-        let dir = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Application Support/com.rgbjoy.agent-vault")
+        let dir = URL(fileURLWithPath: String(cString: home)).appendingPathComponent("Library/Application Support/com.rgbjoy.keydish")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let descriptor = open(dir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard descriptor >= 0 else { throw denied("Cannot coordinate access.") }
         defer { close(descriptor) }
-        guard flock(descriptor, LOCK_EX) == 0 else { throw denied("Cannot lock the vault.") }
+        guard flock(descriptor, LOCK_EX) == 0 else { throw denied("Cannot lock the Keychain store.") }
         defer { flock(descriptor, LOCK_UN) }
         return try work()
     }
@@ -81,7 +81,7 @@ enum Vault {
 
     static func validate(_ name: String) throws {
         guard isValid(name) else {
-            throw VaultError("Start the name with a lowercase letter or digit. Use a–z, 0–9, dot, dash or underscore, up to 64 characters.")
+            throw KeydishError("Start the name with a lowercase letter or digit. Use a–z, 0–9, dot, dash or underscore, up to 64 characters.")
         }
     }
 
@@ -97,17 +97,17 @@ enum Vault {
         return dict
     }
 
-    static let missing = VaultError("No accessible entry with that name.", status: 4)
-    static let conflict = denied("The vault changed. Check the current permissions and try again.")
+    static let missing = KeydishError("No accessible entry with that name.", status: 4)
+    static let conflict = denied("Keydish entries or permissions changed. Check the current permissions and try again.")
 
     private static func check(_ status: OSStatus) throws {
         switch status {
         case errSecSuccess: return
-        case errSecDuplicateItem: throw VaultError("That name is unavailable.", status: 3)
+        case errSecDuplicateItem: throw KeydishError("That name is unavailable.", status: 3)
         case errSecItemNotFound: throw missing
         case errSecInteractionNotAllowed, errSecAuthFailed, errSecUserCanceled:
-            throw VaultError("Keychain access denied. Unlock your login keychain and check access for Agent Vault.")
-        default: throw VaultError("Keychain operation failed (OSStatus \(status)).")
+            throw KeydishError("Keychain access denied. Unlock your login keychain and check access for Keydish.")
+        default: throw KeydishError("Keychain operation failed (OSStatus \(status)).")
         }
     }
 
@@ -140,7 +140,7 @@ enum Vault {
             next.initialized = true
             let query = try query(settingsKey, settings: true)
             let fields: [String: Any] = [
-                kSecAttrLabel as String: "Agent Vault permissions",
+                kSecAttrLabel as String: "Keydish permissions",
                 kSecValueData as String: try JSONEncoder().encode(next)
             ]
             if previous.initialized {
@@ -200,8 +200,8 @@ enum Vault {
         let entry = Entry(name: name, isLogin: credential.username != nil, permissions: permissions)
         guard entry.isLogin || permissions.delivery != .username else { throw denied("Username access requires a login.") }
         let attributes: [String: Any] = [
-            kSecAttrLabel as String: "Agent Vault · \(name)",
-            kSecAttrDescription as String: "Agent Vault \(entry.kind.lowercased())",
+            kSecAttrLabel as String: "Keydish · \(name)",
+            kSecAttrDescription as String: "Keydish \(entry.kind.lowercased())",
             kSecAttrGeneric as String: try JSONEncoder().encode(entry),
             kSecValueData as String: try JSONEncoder().encode(Payload(entry: entry, credential: credential))
         ]

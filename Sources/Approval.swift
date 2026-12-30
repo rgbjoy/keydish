@@ -14,7 +14,7 @@ enum Approval {
         case .deny: throw denied("The Mac app blocks this operation.")
         case .mac, .touch: break
         }
-        guard interactive else { throw VaultError("Approval required (\(gate.label)).", status: 6) }
+        guard interactive else { throw KeydishError("Approval required (\(gate.label)).", status: 6) }
         guard detail.utf8.count <= 8192 else { throw denied("Request is too long to review.") }
         let context = try gate.context()
         defer { context.invalidate() }

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>CFBundleName</key><string>Agent Vault</string>
-    <key>CFBundleDisplayName</key><string>Agent Vault</string>
-    <key>CFBundleIdentifier</key><string>com.rgbjoy.agent-vault</string>
-    <key>CFBundleExecutable</key><string>agent-vault</string>
+    <key>CFBundleName</key><string>Keydish</string>
+    <key>CFBundleDisplayName</key><string>Keydish</string>
+    <key>CFBundleIdentifier</key><string>com.rgbjoy.keydish</string>
+    <key>CFBundleExecutable</key><string>keydish</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>2</string>

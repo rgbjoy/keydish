@@ -53,13 +53,13 @@ struct Invocation {
     let command: [String]
 
     init(_ args: [String]) throws {
-        let usage = VaultError("Use run with --stdin NAME, --env VAR=NAME or --user VAR=NAME, then -- COMMAND [ARGS].")
+        let usage = KeydishError("Use run with --stdin NAME, --env VAR=NAME or --user VAR=NAME, then -- COMMAND [ARGS].")
         guard let split = args.firstIndex(of: "--"), split > 0, split % 2 == 0, split + 1 < args.count else { throw usage }
         command = Array(args[(split+1)...])
         for index in stride(from: 0, to: split, by: 2) {
             let option = args[index], source = args[index+1]
             if option == "--stdin" && input == nil {
-                try Vault.validate(source)
+                try KeychainStore.validate(source)
                 input = source
             } else if option == "--env" || option == "--user" {
                 let fields = source.split(separator: "=", maxSplits: 1)
@@ -67,9 +67,9 @@ struct Invocation {
                 let key = String(fields[0]), name = String(fields[1])
                 guard key.wholeMatch(of: /[A-Za-z_][A-Za-z_0-9]*/) != nil,
                       !bindings.contains(where: { $0.variable == key }) else {
-                    throw VaultError("Use a valid environment variable name only once per command.")
+                    throw KeydishError("Use a valid environment variable name only once per command.")
                 }
-                try Vault.validate(name)
+                try KeychainStore.validate(name)
                 bindings.append(Binding(variable: key, name: name, username: option == "--user"))
             } else { throw usage }
         }
@@ -86,7 +86,7 @@ struct Invocation {
                 return URL(fileURLWithPath: path)
             }
         }
-        throw VaultError("Command not found or not executable.", status: 127)
+        throw KeydishError("Command not found or not executable.", status: 127)
     }
 
     private struct Plan: Equatable {
@@ -98,16 +98,16 @@ struct Invocation {
     }
 
     private func plan() throws -> Plan {
-        let prefs = try Vault.preferences()
+        let prefs = try KeychainStore.preferences()
         try prefs.requireActive()
         let path = try canonical(executable().path)
         let folder = try canonical(".")
         let names = Set(bindings.map(\.name) + [input].compactMap { $0 }).sorted()
-        let entries = try names.map { try Vault.entry($0, forAgent: true) }
+        let entries = try names.map { try KeychainStore.entry($0, forAgent: true) }
         let gates = try entries.map { entry in
             let selected = bindings.filter { $0.name == entry.name }
             let user = selected.contains(where: \.username)
-            if user && !entry.isLogin { throw VaultError("This entry has no username.") }
+            if user && !entry.isLogin { throw KeydishError("This entry has no username.") }
             return try entry.permissions.check(Request(path: path, folder: folder, input: input == entry.name,
                 environment: selected.contains { !$0.username }, user: user))
         }
@@ -126,12 +126,12 @@ struct Invocation {
     func run(interactive: Bool, checkOnly: Bool) throws -> Int32 {
         let before = try plan()
         if checkOnly {
-            guard before.gate == .allow else { throw VaultError("Approval required (\(before.gate.label)).", status: 6) }
+            guard before.gate == .allow else { throw KeydishError("Approval required (\(before.gate.label)).", status: 6) }
             print("Allowed. No command ran and no grant was spent.")
             return 0
         }
         let reviewedProgram = before.gate == .allow ? nil : try Program(before.path)
-        try Approval.request(before.gate, action: "Allow \(URL(fileURLWithPath: before.path).lastPathComponent) to use \(before.entries.count) vault \(before.entries.count == 1 ? "entry" : "entries")?",
+        try Approval.request(before.gate, action: "Allow \(URL(fileURLWithPath: before.path).lastPathComponent) to use \(before.entries.count) Keydish \(before.entries.count == 1 ? "entry" : "entries")?",
                              detail: review(before), interactive: interactive)
         let process = Process()
         let out = Pipe(), err = Pipe(), source = Pipe()
@@ -139,21 +139,21 @@ struct Invocation {
         process.standardError = err
         if input != nil { process.standardInput = source }
 
-        let (bytes, redact): (Data?, [String]) = try Vault.locked {
+        let (bytes, redact): (Data?, [String]) = try KeychainStore.locked {
             let current = try plan()
-            guard before == current else { throw Vault.conflict }
-            if let reviewedProgram, reviewedProgram != (try Program(current.path)) { throw Vault.conflict }
-            let loaded = try Dictionary(uniqueKeysWithValues: current.entries.map { ($0.name, try Vault.load($0)) })
+            guard before == current else { throw KeychainStore.conflict }
+            if let reviewedProgram, reviewedProgram != (try Program(current.path)) { throw KeychainStore.conflict }
+            let loaded = try Dictionary(uniqueKeysWithValues: current.entries.map { ($0.name, try KeychainStore.load($0)) })
             var redact: [String] = []
             var env = ProcessInfo.processInfo.environment
             for binding in bindings {
                 guard let item = loaded[binding.name],
-                      let value = binding.username ? item.username : item.value else { throw Vault.conflict }
+                      let value = binding.username ? item.username : item.value else { throw KeychainStore.conflict }
                 env[binding.variable] = value
                 redact.append(value)
             }
             let bytes = try input.map { name -> Data in
-                guard let item = loaded[name] else { throw Vault.conflict }
+                guard let item = loaded[name] else { throw KeychainStore.conflict }
                 redact.append(item.value)
                 return Data(item.value.utf8)
             }
@@ -162,16 +162,16 @@ struct Invocation {
             process.environment = env
             // Spend before launching. A failure can burn a grant but never restore one.
             for entry in current.entries where entry.permissions.use == .once {
-                guard let credential = loaded[entry.name] else { throw Vault.conflict }
+                guard let credential = loaded[entry.name] else { throw KeychainStore.conflict }
                 var next = entry.permissions
                 next.consumed = true
-                try Vault.save(entry.name, credential, next, replacing: entry)
-                Vault.notify()
+                try KeychainStore.save(entry.name, credential, next, replacing: entry)
+                KeychainStore.notify()
             }
             guard current.entries.allSatisfy({ ($0.permissions.deadline ?? .distantFuture) > Date() }) else {
                 throw denied("The time limit has expired.")
             }
-            do { try process.run() } catch { throw VaultError("Could not launch the command.", status: 126) }
+            do { try process.run() } catch { throw KeydishError("Could not launch the command.", status: 126) }
             return (bytes, redact)
         }
 

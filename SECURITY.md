@@ -2,7 +2,7 @@
 
 ## Report a vulnerability privately
 
-Use [GitHub's private vulnerability report form](https://github.com/rgbjoy/swift-agentvault/security/advisories/new) for suspected credential leaks, approval bypasses or other security issues. Keep sensitive details out of public issues and pull requests.
+Use [GitHub's private vulnerability report form](https://github.com/rgbjoy/keydish/security/advisories/new) for suspected credential leaks, approval bypasses or other security issues. Keep sensitive details out of public issues and pull requests.
 
 Include the commit you tested, your macOS version, the relevant permission settings and the smallest steps that reproduce the problem. Describe what you expected and what happened instead.
 

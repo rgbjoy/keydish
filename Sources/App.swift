@@ -7,7 +7,7 @@ enum EntryPoint {
     @MainActor static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if !args.isEmpty && !args[0].hasPrefix("-psn_") { Command.main(args) }
-        VaultApp.main()
+        KeydishApp.main()
     }
 }
 
@@ -19,10 +19,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-struct VaultApp: App {
+struct KeydishApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
-        Window("Agent Vault", id: "vault") { VaultView() }
+        Window("Keydish", id: "keydish") { KeydishView() }
             .defaultSize(width: 720, height: 525)
             .windowResizability(.contentMinSize)
             .restorationBehavior(.disabled)
@@ -76,13 +76,13 @@ final class Display: ObservableObject {
             }
             do {
                 guard try await context.evaluatePolicy(entry.permissions.reveal.policy,
-                    localizedReason: "Reveal \(entry.name) in Agent Vault for 15 seconds.") else { return }
+                    localizedReason: "Reveal \(entry.name) in Keydish for 15 seconds.") else { return }
                 // Wait briefly for the system authentication panel to hand focus back.
                 for _ in 0..<8 where !NSApp.isActive || NSApp.keyWindow == nil {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 guard attempt === context, NSApp.isActive, NSApp.keyWindow != nil else { return }
-                visible = VisibleValue(name: entry.name, credential: try Vault.load(entry))
+                visible = VisibleValue(name: entry.name, credential: try KeychainStore.load(entry))
                 timeout = Task { @MainActor [weak self] in
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
                     self?.hide()
@@ -98,7 +98,7 @@ final class Display: ObservableObject {
     }
 }
 
-struct VaultView: View {
+struct KeydishView: View {
     @StateObject private var display = Display()
     @State private var entries: [Entry] = []
     @State private var search = ""
@@ -114,8 +114,8 @@ struct VaultView: View {
     }
     private func refresh() {
         do {
-            entries = try Vault.entries()
-            preferences = try Vault.preferences()
+            entries = try KeychainStore.entries()
+            preferences = try KeychainStore.preferences()
             ready = true
         } catch {
             display.cancel()
@@ -136,10 +136,10 @@ struct VaultView: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                if previous.paused { try await previous.admin.authorize("Resume local command access to Agent Vault?") }
+                if previous.paused { try await previous.admin.authorize("Resume local command access to Keydish?") }
                 var next = previous
                 next.paused.toggle()
-                try Vault.configure(next, from: previous)
+                try KeychainStore.configure(next, from: previous)
                 refresh()
             } catch { display.error = error.localizedDescription }
         }
@@ -150,9 +150,9 @@ struct VaultView: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                try await target.permissions.admin.authorize("Permanently remove \(target.name) from Agent Vault?")
-                try Vault.locked { try Vault.remove(target) }
-                Vault.notify()
+                try await target.permissions.admin.authorize("Permanently remove \(target.name) from Keydish?")
+                try KeychainStore.locked { try KeychainStore.remove(target) }
+                KeychainStore.notify()
                 refresh()
             } catch { display.error = error.localizedDescription }
         }
@@ -183,28 +183,28 @@ struct VaultView: View {
 
     @ViewBuilder private var defaultsEditor: some View {
         let previous = preferences
-        PermissionEditor(title: "Vault Defaults", original: previous.defaults, isLogin: false,
+        PermissionEditor(title: "Keydish Defaults", original: previous.defaults, isLogin: false,
                          create: previous.create) { updated, create in
-            let needsApproval = try previous.initialized || !Vault.entries().isEmpty
+            let needsApproval = try previous.initialized || !KeychainStore.entries().isEmpty
             if needsApproval {
-                try await previous.admin.authorize("Change default permissions in Agent Vault?")
+                try await previous.admin.authorize("Change default permissions in Keydish?")
             }
             var requested = previous
             requested.create = create
             requested.defaults = updated
-            try Vault.configure(requested, from: previous)
+            try KeychainStore.configure(requested, from: previous)
             refresh()
         }
     }
 
     private func rulesEditor(_ entry: Entry) -> some View {
         PermissionEditor(title: entry.name, original: entry.permissions, isLogin: entry.isLogin) { next, _ in
-            try await entry.permissions.admin.authorize("Change permissions for \(entry.name) in Agent Vault?")
-            try Vault.locked {
-                let credential = try Vault.load(entry)
-                try Vault.save(entry.name, credential, next, replacing: entry)
+            try await entry.permissions.admin.authorize("Change permissions for \(entry.name) in Keydish?")
+            try KeychainStore.locked {
+                let credential = try KeychainStore.load(entry)
+                try KeychainStore.save(entry.name, credential, next, replacing: entry)
             }
-            Vault.notify()
+            KeychainStore.notify()
             refresh()
         }
     }
@@ -262,7 +262,7 @@ struct VaultView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !ready {
-                ContentUnavailableView("Vault unavailable", systemImage: "lock.slash")
+                ContentUnavailableView("Keydish unavailable", systemImage: "lock.slash")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if entries.isEmpty {
                 emptyView
@@ -282,7 +282,7 @@ struct VaultView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in display.hide() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in display.cancel() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in display.cancel() }
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Vault.changed)) { _ in
+        .onReceive(DistributedNotificationCenter.default().publisher(for: KeychainStore.changed)) { _ in
             display.cancel()
             refresh()
         }

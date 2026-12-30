@@ -3,19 +3,19 @@ import Security
 
 enum Command {
     static let usage = """
-    Agent Vault  ·  Local macOS Keychain
+    Keydish  ·  Local macOS Keychain
 
-      agent-vault                                 Open the Mac app
-      agent-vault list                            Names and types only
-      agent-vault has NAME                        Exit 0 if present, 4 if absent
-      agent-vault permissions NAME                Show access rules only
-      agent-vault add NAME --stdin [--user-file PATH] [--access MODE]
-      agent-vault replace NAME --stdin [--user-file PATH]
-      agent-vault remove NAME --confirm
-      agent-vault run --stdin NAME -- COMMAND [ARGS...]
-      agent-vault run --env VAR=NAME [--user USER_VAR=NAME] -- COMMAND [ARGS...]
-      agent-vault check [same options as run]     Check without launching or spending a use
-      agent-vault doctor
+      keydish                                 Open the Mac app
+      keydish list                            Names and types only
+      keydish has NAME                        Exit 0 if present, 4 if absent
+      keydish permissions NAME                Show access rules only
+      keydish add NAME --stdin [--user-file PATH] [--access MODE]
+      keydish replace NAME --stdin [--user-file PATH]
+      keydish remove NAME --confirm
+      keydish run --stdin NAME -- COMMAND [ARGS...]
+      keydish run --env VAR=NAME [--user USER_VAR=NAME] -- COMMAND [ARGS...]
+      keydish check [same options as run]     Check without launching or spending a use
+      keydish doctor
 
     Combine input options for a single trusted command. Prefer --stdin when supported.
     Set permissions in the Mac app. An unattended default can be narrowed on add
@@ -28,7 +28,7 @@ enum Command {
 
     static func read(_ input: FileHandle, limit: Int = 12 * 1024) throws -> String {
         guard isatty(input.fileDescriptor) == 0 else {
-            throw VaultError("Use the Mac app to enter a secret or redirect from a private source.")
+            throw KeydishError("Use the Mac app to enter a secret or redirect from a private source.")
         }
         var data = Data()
         while data.count <= limit {
@@ -36,7 +36,7 @@ enum Command {
             data.append(next)
         }
         guard data.count <= limit, let text = String(data: data, encoding: .utf8) else {
-            throw VaultError("Input must be UTF-8 up to \(limit) bytes.")
+            throw KeydishError("Input must be UTF-8 up to \(limit) bytes.")
         }
         return text
     }
@@ -47,20 +47,20 @@ enum Command {
         switch args.first {
         case "--help", "-h", "help": print(usage)
         case "doctor" where args.count == 1:
-            let prefs = try Vault.preferences()
-            _ = try Vault.entries()
+            let prefs = try KeychainStore.preferences()
+            _ = try KeychainStore.entries()
             print("Keychain metadata available")
             print((try? Gate.touch.context()) != nil ? "Touch ID available" : "Touch ID unavailable")
             print(prefs.paused ? "Agent access paused" : "New entries: \(prefs.defaults.use.label)")
         case "list" where args.count == 1:
-            try Vault.preferences().requireActive()
-            for item in try Vault.entries() where item.permissions.discoverable {
+            try KeychainStore.preferences().requireActive()
+            for item in try KeychainStore.entries() where item.permissions.discoverable {
                 print("\(item.name)\t\(item.kind.lowercased())")
             }
         case "has", "permissions":
-            guard args.count == 2 else { throw VaultError("Specify one entry name.", status: 2) }
-            try Vault.preferences().requireActive()
-            let p = try Vault.entry(args[1], forAgent: true).permissions
+            guard args.count == 2 else { throw KeydishError("Specify one entry name.", status: 2) }
+            try KeychainStore.preferences().requireActive()
+            let p = try KeychainStore.entry(args[1], forAgent: true).permissions
             if args[0] == "has" { print("present"); return 0 }
             print("Use: \(p.state(at: Date()))")
             if p.use == .ask { print("Approval: \(p.approval.label)") }
@@ -71,33 +71,33 @@ enum Command {
         case "add", "replace":
             try write(args, interactive: interactive)
         case "remove" where args.count == 3 && args[2] == "--confirm":
-            let prefs = try Vault.preferences()
+            let prefs = try KeychainStore.preferences()
             try prefs.requireActive()
-            let entry = try Vault.entry(args[1], forAgent: true)
-            try Approval.request(entry.permissions.remove, action: "Remove \(entry.name) from Agent Vault?",
+            let entry = try KeychainStore.entry(args[1], forAgent: true)
+            try Approval.request(entry.permissions.remove, action: "Remove \(entry.name) from Keydish?",
                                  detail: "A local command requested permanent deletion.", interactive: interactive)
-            try Vault.locked {
-                guard prefs == (try Vault.preferences()) else { throw Vault.conflict }
-                try Vault.remove(entry)
+            try KeychainStore.locked {
+                guard prefs == (try KeychainStore.preferences()) else { throw KeychainStore.conflict }
+                try KeychainStore.remove(entry)
             }
-            Vault.notify()
+            KeychainStore.notify()
             print("Removed.")
         case "run", "check":
             return try Invocation(Array(args.dropFirst())).run(interactive: interactive, checkOnly: args.first == "check")
-        default: throw VaultError("Invalid arguments. See agent-vault --help.", status: 2)
+        default: throw KeydishError("Invalid arguments. See keydish --help.", status: 2)
         }
         return 0
     }
 
     private static func write(_ args: [String], interactive: Bool) throws {
         guard args.count >= 3, args.count % 2 == 1, args[2] == "--stdin" else {
-            throw VaultError("Use add or replace with NAME --stdin and optionally --user-file PATH.")
+            throw KeydishError("Use add or replace with NAME --stdin and optionally --user-file PATH.")
         }
         let name = args[1], replacing = args[0] == "replace"
-        try Vault.validate(name)
-        let prefs = try Vault.preferences()
+        try KeychainStore.validate(name)
+        let prefs = try KeychainStore.preferences()
         try prefs.requireActive()
-        let prior = replacing ? try Vault.entry(name, forAgent: true) : nil
+        let prior = replacing ? try KeychainStore.entry(name, forAgent: true) : nil
         let gate = prior?.permissions.replace ?? prefs.create
         guard gate != .deny else { throw denied("The Mac app blocks this operation.") }
         var policy = prior?.permissions ?? prefs.defaults
@@ -115,26 +115,26 @@ enum Command {
                 else if let minutes = ["5m":5, "15m":15, "1h":60, "8h":480, "24h":1440][argument] {
                     policy.use = .timed
                     policy.minutes = minutes
-                } else { throw VaultError("Unknown access mode.", status: 2) }
-            } else { throw VaultError("Unknown or duplicate write option.", status: 2) }
+                } else { throw KeydishError("Unknown access mode.", status: 2) }
+            } else { throw KeydishError("Unknown or duplicate write option.", status: 2) }
         }
         let secret = try read(.standardInput)
         var username: String?
         if let filePath {
-            guard let file = FileHandle(forReadingAtPath: filePath) else { throw VaultError("Could not open the username file.") }
+            guard let file = FileHandle(forReadingAtPath: filePath) else { throw KeydishError("Could not open the username file.") }
             defer { try? file.close() }
             username = try read(file, limit: 512)
         }
         try Approval.request(gate, action: replacing ? "Replace \(name)?" : "Add \(name)?",
                              detail: "Local command · \(policy.use.label)\nFolder  " + String(reflecting: try canonical(".")),
                              interactive: interactive)
-        try Vault.locked {
-            guard prefs == (try Vault.preferences()) else { throw Vault.conflict }
-            if let prior, username == nil { username = try Vault.load(prior).username }
+        try KeychainStore.locked {
+            guard prefs == (try KeychainStore.preferences()) else { throw KeychainStore.conflict }
+            if let prior, username == nil { username = try KeychainStore.load(prior).username }
             let item = try Credential(username: username, value: secret)
-            try Vault.save(name, item, replacing ? policy : policy.issued(), replacing: prior)
+            try KeychainStore.save(name, item, replacing ? policy : policy.issued(), replacing: prior)
         }
-        Vault.notify()
+        KeychainStore.notify()
         print(replacing ? "Replaced." : "Saved.")
     }
 
@@ -142,12 +142,12 @@ enum Command {
         do {
             // Fail closed for locked keychains or unexpected app identity changes.
             guard SecKeychainSetUserInteractionAllowed(false) == errSecSuccess else {
-                throw VaultError("Could not disable interactive Keychain prompts.")
+                throw KeydishError("Could not disable interactive Keychain prompts.")
             }
             exit(try execute(arguments))
         } catch {
-            let problem = (error as? VaultError) ?? VaultError("Input or Keychain operation failed.")
-            try? FileHandle.standardError.write(contentsOf: Data("agent-vault: \(problem.message)\n".utf8))
+            let problem = (error as? KeydishError) ?? KeydishError("Input or Keychain operation failed.")
+            try? FileHandle.standardError.write(contentsOf: Data("keydish: \(problem.message)\n".utf8))
             exit(problem.status)
         }
     }

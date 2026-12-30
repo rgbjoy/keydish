@@ -4,7 +4,7 @@ import os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 tool = str(Path(sys.argv[1]).absolute())
-if "AV_TEST_ID" not in os.environ or Path(tool).name != "fixture":
+if "KEYDISH_TEST_ID" not in os.environ or Path(tool).name != "fixture":
     sys.exit("Run ./Tests/test.sh to use an isolated test service.")
 checks = 0
 def call(*args, status=0, work=None, data=b""):

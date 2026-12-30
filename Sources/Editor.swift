@@ -27,7 +27,7 @@ struct Editor: View {
     private var isLogin: Bool { entry?.isLogin ?? login }
     private var label: String { entry?.name ?? name }
     private var valid: Bool {
-        Vault.isValid(label) && !(imported ?? value).isEmpty && (!isLogin || entry != nil || !username.isEmpty)
+        KeychainStore.isValid(label) && !(imported ?? value).isEmpty && (!isLogin || entry != nil || !username.isEmpty)
     }
 
     var body: some View {
@@ -43,7 +43,7 @@ struct Editor: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text("Name").fontWeight(.medium)
                     TextField("e.g. appstore.connect", text: $name).focused($focused, equals: .name)
-                    Text(!name.isEmpty && !Vault.isValid(name)
+                    Text(!name.isEmpty && !KeychainStore.isValid(name)
                          ? "Start with a lowercase letter or number. Use a–z, 0–9, dot, dash or underscore, up to 64 characters."
                          : "Use a short label without private information.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -123,7 +123,7 @@ struct Editor: View {
         guard picker.runModal() == .OK, let url = picker.url else { return }
         do {
             guard try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
-                throw VaultError("Choose a regular file.")
+                throw KeydishError("Choose a regular file.")
             }
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
@@ -132,7 +132,7 @@ struct Editor: View {
             value = ""
             imported = text
             error = nil
-        } catch { self.error = (error as? VaultError)?.message ?? "Could not read this file." }
+        } catch { self.error = (error as? KeydishError)?.message ?? "Could not read this file." }
     }
 
     private func save() {
@@ -141,17 +141,17 @@ struct Editor: View {
         Task { @MainActor in
             defer { saving = false }
             do {
-                if let entry { try await entry.permissions.admin.authorize("Replace \(entry.name) in Agent Vault?") }
-                try Vault.locked {
+                if let entry { try await entry.permissions.admin.authorize("Replace \(entry.name) in Keydish?") }
+                try KeychainStore.locked {
                     var user: String?
                     if isLogin {
-                        if let entry, username.isEmpty { user = try Vault.load(entry).username }
+                        if let entry, username.isEmpty { user = try KeychainStore.load(entry).username }
                         else { user = username }
                     }
                     let item = try Credential(username: user, value: imported ?? value)
-                    try Vault.save(label, item, entry?.permissions ?? rules.issued(), replacing: entry)
+                    try KeychainStore.save(label, item, entry?.permissions ?? rules.issued(), replacing: entry)
                 }
-                Vault.notify()
+                KeychainStore.notify()
                 value = ""; imported = nil; username = ""
                 finished()
             } catch { self.error = error.localizedDescription }

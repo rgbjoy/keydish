@@ -79,7 +79,7 @@ enum Delivery: String, Codable, CaseIterable {
     }
 }
 
-func denied(_ reason: String) -> VaultError { VaultError(reason, status: 5) }
+func denied(_ reason: String) -> KeydishError { KeydishError(reason, status: 5) }
 
 func canonical(_ path: String) throws -> String {
     guard let result = realpath(path, nil) else { throw denied("Path unavailable. Check the program or folder.") }

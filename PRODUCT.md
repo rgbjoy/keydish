@@ -1,4 +1,4 @@
-# Agent Vault product notes
+# Keydish product notes
 
 ## Who to try this with first
 
@@ -9,7 +9,7 @@ A concrete demo is a disposable development token for a trusted status command. 
 ## Similar products
 
 - [1Password CLI](https://www.1password.dev/cli/reference/commands/run) injects credentials into a subprocess and masks output. [1Password for Agents](https://support.1password.com/1password-for-agents/) separately handles approved browser logins with supported agents.
-- [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) manages sessions and brokers access to services including APIs, databases and SSH. Its [open source project](https://github.com/Infisical/agent-vault) already uses this name.
+- [Infisical Agent Vault](https://infisical.com/docs/documentation/platform/agent-vault/overview) manages sessions and brokers access to services including APIs, databases and SSH. Its [open source project](https://github.com/Infisical/agent-vault) uses a network proxy. Keydish passes a credential directly to a local program.
 - [CredValet](https://karanlabs.com/credvalet/) offers local Mac approvals, request rules and activity history. It can attach credentials to network requests through a proxy.
 - [AgentSecrets](https://github.com/dev-foundations/agent-secrets) uses native credential stores and a CLI for coding agents. Its local command execution model is particularly close to this project's.
 
@@ -19,4 +19,4 @@ These comparisons come from each product's published documentation. They do not 
 
 The proposed advantage is a short path from adding a secret to approving one local job. All controls live in a native Mac window. No account or proxy setup is required. A user should be able to predict the outcome of the next command, distinguish use from replacement or deletion, and understand that the receiving process gets the secret.
 
-Before a public release, choose a distinct product and command name, arrange stable Developer ID signing and notarization, test upgrades with existing entries, and obtain an independent security review. Evaluate hardware and recovery behavior on Macs without Touch ID. Check whether pilot users need authenticated caller identity, local activity history or service-specific actions that keep keys inside a broker. Those capabilities are outside this version.
+Before distributing a Mac app, arrange stable Developer ID signing and notarization, test upgrades with existing entries, and obtain an independent security review. Evaluate hardware and recovery behavior on Macs without Touch ID. Check whether pilot users need authenticated caller identity, local activity history or service-specific actions that keep keys inside a broker. Those capabilities are outside this version.

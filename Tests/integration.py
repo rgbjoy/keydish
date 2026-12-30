@@ -2,10 +2,10 @@
 from pathlib import Path
 from subprocess import run, PIPE
 import sys, os, secrets, tempfile
-if "AV_TEST_ID" not in os.environ or Path(sys.argv[1]).name != "fixture":
+if "KEYDISH_TEST_ID" not in os.environ or Path(sys.argv[1]).name != "fixture":
     sys.exit("Run ./Tests/test.sh to use an isolated test service.")
 tool = str(Path(sys.argv[1]).expanduser().absolute())
-prefix = "av-test-" + secrets.token_hex(10)
+prefix = "keydish-test-" + secrets.token_hex(10)
 name, second, absent = prefix, prefix + "-key", prefix + "-absent"
 first = ("  p%ss'\"d:🍎-$x\\a" + secrets.token_hex() + "  ").encode()
 next_value = b"second-" + secrets.token_hex().encode()
@@ -17,7 +17,7 @@ checks = 0
 def perform(*args, data=b"", status=0, expected=None, stderr=None):
     global checks
     result = run([tool, *args], input=data, stdout=PIPE, stderr=PIPE, timeout=15)
-    assert result.returncode == status, (args[0], result.returncode, status, result.stderr[:160] if b"agent-vault: " in result.stderr else b"")
+    assert result.returncode == status, (args[0], result.returncode, status, result.stderr[:160] if b"keydish: " in result.stderr else b"")
     for actual in [result.stdout, result.stderr]:
         for private in [first, next_value, username, key]:
             assert private not in actual, "Unmasked output"
@@ -50,30 +50,30 @@ try:
     tracked.append(second)
     listing = perform("list").stdout
     assert name.encode()+b"\tlogin\n" in listing and second.encode()+b"\tsecret\n" in listing
-    perform("run","--user","AV_USER="+second, "--", "/usr/bin/true",status=1)
-    perform("run","--env","AV_PASS="+absent, "--", "/usr/bin/true",status=4)
-    perform("run","--env","AV_PASS="+name, "--env","AV_PASS="+second,"--","/usr/bin/true",status=1)
+    perform("run","--user","KEYDISH_USER="+second, "--", "/usr/bin/true",status=1)
+    perform("run","--env","KEYDISH_PASS="+absent, "--", "/usr/bin/true",status=4)
+    perform("run","--env","KEYDISH_PASS="+name, "--env","KEYDISH_PASS="+second,"--","/usr/bin/true",status=1)
     perform("run","--env","1INVALID="+name, "--", "true",status=1)
     perform("run","--stdin",name, "--", "not-a-real-command-" + prefix,status=127)
     perform("run","--stdin",name,"--","/bin/cat",expected=b"[REDACTED]")
-    perform("run","--env","AV_PASS="+name,"--","printenv","AV_PASS",expected=b"[REDACTED]\n")
+    perform("run","--env","KEYDISH_PASS="+name,"--","printenv","KEYDISH_PASS",expected=b"[REDACTED]\n")
     perform("run","--stdin",second, "--","/bin/cat",expected=b"[REDACTED]")
     # Pass known synthetic input through the test subprocess's stdin for a byte-exact comparison.
     program = (
         "import os,sys,time\n"
-        "s=os.environb[b'AV_PASS']; u=os.environb[b'AV_USER']; k=sys.stdin.buffer.read()\n"
-        "assert s+b'\\0'+u==os.environb[b'AV_CHECK'].replace(b'\\x01',b'\\0')\n"
-        "assert k==os.environb[b'AV_KEY']\n"
+        "s=os.environb[b'KEYDISH_PASS']; u=os.environb[b'KEYDISH_USER']; k=sys.stdin.buffer.read()\n"
+        "assert s+b'\\0'+u==os.environb[b'KEYDISH_CHECK'].replace(b'\\x01',b'\\0')\n"
+        "assert k==os.environb[b'KEYDISH_KEY']\n"
         "os.write(1,b'a'*65537+s[:5]);time.sleep(.04);os.write(1,s[5:]+b' '+u+b' '+k+b' done')\n"
         "os.write(2,b'warn: '+s[:7]);time.sleep(.04);os.write(2,s[7:]+b'!\\n');sys.exit(17)\n"
     )
-    os.environb[b'AV_CHECK'] = first + b'\x01' + username
-    os.environb[b'AV_KEY'] = key
-    perform("run","--user","AV_USER="+name,"--env","AV_PASS="+name,"--stdin",second,"--",sys.executable,"-c",program,
+    os.environb[b'KEYDISH_CHECK'] = first + b'\x01' + username
+    os.environb[b'KEYDISH_KEY'] = key
+    perform("run","--user","KEYDISH_USER="+name,"--env","KEYDISH_PASS="+name,"--stdin",second,"--",sys.executable,"-c",program,
             status=17, expected=b"a"*65537+b"[REDACTED] [REDACTED] [REDACTED] done",stderr=b"warn: [REDACTED]!\n")
-    del os.environ['AV_CHECK'], os.environ['AV_KEY']
+    del os.environ['KEYDISH_CHECK'], os.environ['KEYDISH_KEY']
     perform("replace", name, "--stdin", data=next_value)
-    perform("run","--env","AV_PASS="+name,"--user","AV_USER="+name,"--", sys.executable,"-c","import os;print(os.environ['AV_PASS']);print(os.environ['AV_USER'])",
+    perform("run","--env","KEYDISH_PASS="+name,"--user","KEYDISH_USER="+name,"--", sys.executable,"-c","import os;print(os.environ['KEYDISH_PASS']);print(os.environ['KEYDISH_USER'])",
             expected=b"[REDACTED]\n[REDACTED]\n")
     perform("run","--stdin",name,"--",sys.executable,"-c","import sys;assert sys.stdin.buffer.read().startswith(b'second-')")
     perform("remove",name,status=2)
