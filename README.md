@@ -8,7 +8,9 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The planned **$19 one-time purchase** includes the official Developer ID signed, notarized Mac download and 4.x updates. The receipt code authorizes downloads only. In an official build, choose **Keydish → Update Code…** to save or remove it. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. You can turn checks off in the Keydish menu.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 4.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [4.2.0 source](https://github.com/rgbjoy/keydish/tree/v4.2.0) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+
+The receipt code authorizes downloads only. In an official build, choose **Keydish → Update Code…** to save or remove it. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. You can turn checks off in the Keydish menu.
 
 An update check requests public signed release metadata from `https://keydish.app/appcast.xml`. Downloads use a separate login Keychain item and send the code to the versioned download route over HTTPS. Vault contents and commands are never part of these requests. The CLI does not start the updater. See the [distribution guide](docs/RELEASE.md) before changing signing channels.
 
