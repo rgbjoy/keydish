@@ -260,10 +260,10 @@ expect 6 --no-prompt check "${run[@]}"
 confirm 'Ready to remove only the disposable permissions and test owner recovery?'
 "$fixture" fixture missing-settings >/dev/null 2>&1
 expect 5 --no-prompt doctor
-confirm 'Switch to the test app. Cancel recovery once, then recover with authentication. Is agent access paused?'
+confirm 'Switch to the test app. Cancel recovery once, then recover with authentication. Is command access paused?'
 expect 0 --no-prompt doctor
 expect 5 --no-prompt list
-confirm 'Verify both entries remain. Resume Agents without changing Defaults. Did authentication succeed?'
+confirm 'Verify both entries remain. Choose Resume Access without changing Settings. Did authentication succeed?'
 expect 0 --no-prompt has owner-test
 "$client" --no-prompt public-key owner-sign 2>/dev/null | /usr/bin/base64 -D | cmp -s - "$stage/public" ||
     fail 'The signing public key changed during recovery.'

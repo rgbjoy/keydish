@@ -11,13 +11,13 @@ Keydish can repair some damaged records on the original Mac. Each private device
 
 ## If one entry is blocked
 
-1. Pause Agents if you want to prevent use while you check the record. Pausing ends remembered approvals and leaves existing timers running.
-2. Choose **Review**. Check the name and project identifier. If available, choose **Repair** and authenticate. It verifies the sealed copy before restoring the original permission metadata. Other entries remain usable unless you have paused agents.
+1. Choose **Pause Access** if you want to prevent use while you check the record. Pausing ends remembered approvals and leaves existing timers running.
+2. Choose **Review**. Check the name and project identifier. If available, choose **Repair** and authenticate. It verifies the sealed copy before restoring the original permission metadata. Other entries remain usable unless command access is paused.
 3. Check the restored permissions before resuming. Existing one-run, timed and unattended rules still apply. If verification fails, keep the original intact. Check that the correct Mac, login Keychain and signing identity are in use, then arrange a provider replacement if needed. Keydish cannot reconstruct a damaged value.
 
 ## If global permissions are missing
 
-Choose **Recover Permissions** and authenticate. Recovery preserves entries and pauses agents. Inspect the individual entries and Defaults before resuming. Decide separately whether commands should generate new secrets or import existing ones. Both are disabled during recovery. Repairing global settings cannot restore a device key.
+Choose **Recover Permissions** and authenticate. Recovery preserves entries and pauses command access. Inspect individual entries and **Settings** before choosing **Resume Access**. Decide separately whether commands should generate new secrets or import existing ones. Both are disabled during recovery. Repairing global settings cannot restore a device key.
 
 ## Moving to another Mac or changing signing channels
 

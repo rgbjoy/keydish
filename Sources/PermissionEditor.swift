@@ -28,7 +28,7 @@ struct UsePicker: View {
     var compact = false
     var global: UseMode?
     var body: some View {
-        Picker(template ? "Project entries" : "Agent access", selection: $rules.use) {
+        Picker(template ? "Project entries" : "Access", selection: $rules.use) {
             ForEach(UseMode.allCases.filter { !signing || $0 == .ask || $0 == .blocked }, id: \.self) { mode in
                 Label(mode.label, systemImage: mode.symbol).tag(mode)
             }
@@ -74,6 +74,9 @@ struct GatePicker: View {
 
 struct PermissionEditor: View {
     @Environment(\.dismiss) private var dismiss
+    #if KEYDISH_UPDATES && !KEYDISH_TESTS
+    @EnvironmentObject private var app: AppDelegate
+    #endif
     let title: String
     let original: Permissions
     let isLogin: Bool
@@ -148,19 +151,31 @@ struct PermissionEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.title2.bold()).lineLimit(1).truncationMode(.middle).help(title)
-                Text(isTemplate ? "Permissions for new entries. Command creation rules apply immediately." :
+                HStack {
+                    Text(title).font(.title2.bold()).lineLimit(1).truncationMode(.middle).help(title)
+                    #if KEYDISH_UPDATES && !KEYDISH_TESTS
+                    if isTemplate {
+                        Spacer()
+                        Menu {
+                            UpdateMenu(updates: app.updates)
+                        } label: {
+                            Label("Updates", systemImage: "arrow.triangle.2.circlepath")
+                        }.fixedSize()
+                    }
+                    #endif
+                }
+                Text(isTemplate ? "Set permissions for new entries. Saving changes ends remembered approvals and immediately updates what commands can create." :
                      signing ? "Only signatures and the public key can leave Keydish." : "Choose what local commands can do with this entry.")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            }.padding(.horizontal, 22).padding(.top, 20)
+            }.padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 12)
             Form {
                 if isTemplate {
-                    Section("Creation by commands") {
+                    Section("What commands can create") {
                         GatePicker(title: "Generate locally", selection: $settings.generate)
                         GatePicker(title: "Store an existing value", selection: $settings.create)
                     }
                 }
-                Section("Command access") {
+                Section(isTemplate ? "Default command access" : "Command access") {
                     if isTemplate {
                         Picker("Global entries", selection: $settings.globalUse) {
                             ForEach(UseMode.allCases, id: \.self) { mode in Text(mode.label).tag(mode) }

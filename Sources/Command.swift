@@ -68,7 +68,7 @@ enum Command {
             if !inventory.damaged.isEmpty { print("Some entries need attention in the Mac app.") }
             print((try? Gate.touch.context()) != nil ? "Touch ID available" : "Touch ID unavailable")
             print("Scope: \(String(reflecting: project.description))")
-            print(prefs.paused ? "Agent access paused" : "New entries: \(prefs.rules(for: project, signing: false).use.label)")
+            print(prefs.paused ? "Command access paused" : "New entries: \(prefs.rules(for: project, signing: false).use.label)")
         case "list" where args.count == 1:
             try KeychainStore.preferences().requireActive()
             for item in try KeychainStore.inventory().entries where item.project == project && item.permissions.discoverable {

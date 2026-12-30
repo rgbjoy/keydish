@@ -21,8 +21,14 @@ enum EntryPoint {
     }
 }
 
+enum VaultPanel: Identifiable {
+    case activity, settings
+    var id: Self { self }
+}
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    @Published var panel: VaultPanel?
     private(set) var statusItem: NSStatusItem?
     private(set) weak var vaultWindow: NSWindow?
     private(set) weak var display: Display?
@@ -59,6 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @ViewBuilder private var statusMenu: some View {
         Button("Open Keydish", action: showVault)
+        Button("Activity…", systemImage: "clock.arrow.circlepath") { self.present(.activity) }
+        Button("Settings…", systemImage: "gearshape") { self.present(.settings) }
+            .keyboardShortcut(",")
         Divider()
         #if KEYDISH_UPDATES && !KEYDISH_TESTS
         UpdateMenu(updates: updates)
@@ -101,6 +110,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
     }
 
+    func present(_ requested: VaultPanel) {
+        showVault()
+        guard panel == nil, vaultWindow?.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        display?.cancel()
+        panel = requested
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard openWindow != nil else { return true }
         showVault()
@@ -141,6 +157,11 @@ struct KeydishApp: App {
             .restorationBehavior(.disabled)
             .commands {
                 CommandGroup(replacing: .newItem) {}
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…", systemImage: "gearshape") { delegate.present(.settings) }
+                        .keyboardShortcut(",")
+                    Button("Activity…", systemImage: "clock.arrow.circlepath") { delegate.present(.activity) }
+                }
                 #if KEYDISH_UPDATES && !KEYDISH_TESTS
                 CommandGroup(after: .appInfo) {
                     UpdateMenu(updates: delegate.updates)
@@ -279,7 +300,7 @@ final class Display: ObservableObject {
 }
 
 struct KeydishView: View {
-    let delegate: AppDelegate
+    @ObservedObject var delegate: AppDelegate
     @StateObject private var display = Display()
     @State private var entries: [Entry] = []
     @State private var damaged: [DamagedEntry] = []
@@ -290,8 +311,6 @@ struct KeydishView: View {
     @State private var deleting: Entry?
     @State private var configuring: Entry?
     @State private var preferences = Preferences()
-    @State private var showingDefaults = false
-    @State private var showingActivity = false
     @State private var busy = false
     @State private var ready = false
     @State private var needsRecovery = false
@@ -345,7 +364,7 @@ struct KeydishView: View {
     private var repairs: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Blocked entries").font(.title2.bold())
-            Text("Repair checks the protected copy and restores the original permissions, including any remaining access. You can pause agents first. Your other entries stay available.")
+            Text("Repair checks the protected copy and restores the original permissions, including any remaining access. You can pause command access first. Your other entries stay available.")
                 .fixedSize(horizontal: false, vertical: true)
             List(damaged) { item in
                 HStack {
@@ -371,7 +390,7 @@ struct KeydishView: View {
         Task { @MainActor in
             defer { busy = false }
             do {
-                try await Gate.suggested.authorize("Restore Keydish permissions and keep agents paused?")
+                try await Gate.suggested.authorize("Restore Keydish permissions and keep command access paused?")
                 try KeychainStore.recoverPaused()
                 Activity.record("Recovery", name: "permissions", project: .global)
                 refresh()
@@ -399,10 +418,10 @@ struct KeydishView: View {
                 var next = previous
                 next.paused.toggle()
                 try KeychainStore.configure(next, from: previous)
-                Activity.record(action, name: "agents", project: .global)
+                Activity.record(action, name: "access", project: .global)
                 refresh()
             } catch {
-                Activity.record(action, name: "agents", project: .global, error: error)
+                Activity.record(action, name: "access", project: .global, error: error)
                 display.error = error.localizedDescription
             }
         }
@@ -428,43 +447,39 @@ struct KeydishView: View {
     private var footer: some View {
         HStack(spacing: 12) {
             Button(action: changePause) {
-                Label(preferences.paused ? "Resume Agents" : "Pause Agents",
+                Label(preferences.paused ? "Resume Access" : "Pause Access",
                       systemImage: preferences.paused ? "play.circle.fill" : "pause.circle")
-            }.help("Pausing blocks new requests and ends all remembered command approvals.")
+            }.help(preferences.paused
+                ? "Authenticate to let commands request access again. Each entry’s rules still apply."
+                : "Block new requests from agents, scripts and Terminal. Remembered approvals end. Running commands continue.")
             if preferences.paused {
-                Text("New command requests are blocked.").foregroundStyle(.orange)
+                Text("Command access paused").foregroundStyle(.orange)
             } else {
                 Label("On this Mac", systemImage: "lock.fill").foregroundStyle(.secondary)
             }
             Spacer()
-            Button {
-                display.cancel()
-                showingActivity = true
-            } label: {
+            Button { delegate.present(.activity) } label: {
                 if activityWarning { Label("Activity incomplete", systemImage: "exclamationmark.triangle") }
                 else { Label("Activity", systemImage: "clock.arrow.circlepath") }
-            }
-            Button {
-                display.cancel()
-                showingDefaults = true
-            } label: { Label("Defaults", systemImage: "slider.horizontal.3") }
-            .keyboardShortcut(",")
+            }.help("Review recent requests, programs and results on this Mac")
+            Button("Settings", systemImage: "gearshape") { delegate.present(.settings) }
+                .help("Settings (⌘,)")
         }.font(.callout).controlSize(.regular).padding(.horizontal, 18).padding(.vertical, 13)
     }
 
-    @ViewBuilder private var defaultsEditor: some View {
+    @ViewBuilder private var settingsEditor: some View {
         let previous = preferences
-        PermissionEditor(title: "Keydish Defaults", original: previous.defaults, isLogin: false,
+        PermissionEditor(title: "Settings", original: previous.defaults, isLogin: false,
                          settings: previous) { updated, settings in
             do {
-                try await previous.admin.authorize("Change default permissions in Keydish?")
+                try await previous.admin.authorize("Save Keydish settings and end remembered approvals?")
                 var requested = settings
                 requested.defaults = updated
                 try KeychainStore.configure(requested, from: previous)
-                Activity.record("Change", name: "defaults", project: .global)
+                Activity.record("Change", name: "settings", project: .global)
                 refresh()
             } catch {
-                Activity.record("Change", name: "defaults", project: .global, error: error)
+                Activity.record("Change", name: "settings", project: .global, error: error)
                 throw error
             }
         }
@@ -571,7 +586,7 @@ struct KeydishView: View {
                 ContentUnavailableView {
                     Label("Permissions need recovery", systemImage: "lock.trianglebadge.exclamationmark")
                 } description: {
-                    Text("Your entries stay in place. Recovery keeps agents paused and blocks new command entries until you review Defaults.")
+                    Text("Your entries stay in place. Recovery pauses command access and blocks commands from creating entries. Review Settings before you resume access.")
                 } actions: {
                     Button("Recover Permissions…", action: recover)
                 }
@@ -593,7 +608,7 @@ struct KeydishView: View {
                 } else {
                     searchBar
                     if rememberedOnly {
-                        Text("Pause Agents ends all remembered approvals. Use Forget Command to revoke one.")
+                        Text("Pause Access ends all remembered approvals. Use Forget Command to revoke one.")
                             .font(.callout).foregroundStyle(.secondary).padding(.bottom, 12)
                     }
                     results
@@ -625,9 +640,21 @@ struct KeydishView: View {
             Editor(entry: request.entry, preferences: preferences) { edit = nil; search = ""; refresh() }
         }
         .sheet(item: $configuring) { entry in rulesEditor(entry) }
-        .sheet(isPresented: $showingDefaults) { defaultsEditor }
+        .sheet(item: $delegate.panel) { panel in
+            switch panel {
+            case .settings:
+                if ready && !busy {
+                    settingsEditor.environmentObject(delegate)
+                } else {
+                    VStack(spacing: 16) {
+                        Text("Settings are unavailable while the vault is busy or needs recovery.")
+                        Button("OK") { delegate.panel = nil }.keyboardShortcut(.defaultAction)
+                    }.padding(24)
+                }
+            case .activity: ActivityView()
+            }
+        }
         .sheet(isPresented: $showingRepairs) { repairs }
-        .sheet(isPresented: $showingActivity) { ActivityView() }
         .alert("Cannot complete request", isPresented: Binding(get: { display.error != nil }, set: { if !$0 { display.error = nil } })) {
             Button("OK") { display.error = nil }
         } message: { Text(display.error ?? "") }

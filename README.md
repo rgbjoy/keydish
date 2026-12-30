@@ -8,15 +8,17 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.1 source](https://github.com/rgbjoy/keydish/tree/v1.0.1) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.2 source](https://github.com/rgbjoy/keydish/tree/v1.0.2) or [earlier tags](https://github.com/rgbjoy/keydish/tags) for your version. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
 
 Keydish 1.0.0 (build 9) follows the 4.2.0 developer preview (build 8). The public version starts at 1.0. The build number, vault format and buyer codes continue from the preview. Existing buyers get the update with their original code.
 
 ## Menu bar and updates
 
-Starting in 1.0.1, closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Agents**.
+Starting in 1.0.1, closing the window hides revealed values, cancels pending reveals and clears Keydish’s own clipboard item. Click the key in the macOS menu bar and choose **Open Keydish** or **Quit Keydish**. Closing the window leaves command permissions unchanged. To block new requests and end remembered approvals, use **Pause Access**.
 
-The official app includes update controls in both the key menu and the **Keydish** application menu. **Update Code…** saves or removes the receipt code for downloads. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. Use **Automatically Check for Updates** to turn checks on or off.
+Starting in 1.0.2, click the gear or press **⌘,** to open **Settings**. Open **Activity** from the window or the menu bar to review requests by program, project, key name and result.
+
+In the official app, open **Settings → Updates**, the key menu or the **Keydish** application menu. **Purchase Code…** saves or removes the code from your purchase email. Earlier versions call this **Update Code…**. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. Use **Automatically Check for Updates** to turn checks on or off.
 
 The default source build omits those controls. A local Apple Development build with the buyer feed enabled can check for new versions. It cannot install official updates or save a purchase code. Rebuild with your original identity to retain vault access.
 
@@ -52,7 +54,7 @@ The **Remembered** filter shows saved commands, including ended approvals. Open 
 
 Every mode starts with a minimal environment. Only explicit bindings are added. The program gets closed standard input unless you select a secret for it. Prefer standard input when possible.
 
-Global entries ask every time by default. Signing always needs owner approval. **Defaults** controls project and global access independently, plus separate permissions to generate keys and store supplied values. New entries require approval to replace or remove. **Reveal and copy** uses Touch ID on supported Macs. Choose Mac authentication or disable both actions per entry.
+Global entries ask every time by default. Signing always needs owner approval. **Settings** controls project and global access independently, plus separate permissions to generate keys and store supplied values. New entries require approval to replace or remove. **Reveal and copy** uses Touch ID on supported Macs. Choose Mac authentication or disable both actions per entry.
 
 Click an entry name or the overlapping pages icon to copy its secret or password without showing it. For a signing key this copies only the public key. **Reveal** shows a value for 15 seconds or until focus changes. While it is visible, click the username or value to copy that field.
 
@@ -68,11 +70,11 @@ Keydish marks copies as confidential and temporary, requests a local Mac clipboa
 
 One run, Time limit and Unattended are available to any process running as you within the configured rules. Limit the executable and working folder. Use Ask every time if you need to review each set of arguments.
 
-**Pause Agents** stops new requests. Pausing, resuming, recovering permissions or saving Defaults ends all remembered approvals. Other permissions stay in place. Missing or unreadable global permissions block all agent access. **Recover Permissions** requires owner authentication, preserves entries and leaves agents paused. Review **Defaults** before resuming. Import and generation stay disabled until you enable them.
+**Pause Access** blocks new requests from agents, scripts and Terminal. Running commands and timers continue. Choose **Resume Access** and authenticate to allow new requests. Pausing, resuming, recovering permissions or saving permission changes in Settings ends all remembered approvals. Other permissions stay in place. Missing or unreadable global permissions block all agent access. **Recover Permissions** requires owner authentication, preserves entries and leaves command access paused. Review **Settings** before resuming. Import and generation stay disabled until you enable them.
 
 **Blocked entries** stay isolated. Choose **Review → Repair** and authenticate to restore permissions from a verifiable protected copy. Repair does not reset grants. See [recovery and changing Macs](docs/RECOVERY.md) before relying on a credential.
 
-**Activity** shows up to 50 recent events including defaults, pause and permission changes. “Launched” means a tool started. History omits values, arguments, input and output. Use nonsecret labels. The short project ID distinguishes same-named folders. This is a best-effort history.
+**Activity** shows up to 50 recent events including settings, pause and permission changes. “Launched” means a tool started. History omits values, arguments, input and output. Use nonsecret labels. The short project ID distinguishes same-named folders. This is a best-effort history.
 
 For automation put `--no-prompt` before the command. Status 4 means unavailable, 5 blocked and 6 approval required. After launch the program supplies the exit status. `check` previews without launching or spending a grant. Run `keydish --help` for more commands.
 
@@ -107,6 +109,7 @@ cd keydish
 ./Tests/installer.sh
 ./Tests/owner-check.sh --self-check
 ./Tests/owner-check.sh --signed-check
+./Tests/owner-check.sh --window-check
 ./install.sh
 open "$HOME/Applications/Keydish.app"
 ```

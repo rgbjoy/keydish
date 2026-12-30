@@ -17,7 +17,7 @@ struct ActivityView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Recent Activity").font(.title2.bold())
-                    Text("Up to 50 requests. Launched means the program started.")
+                    Text("Up to 50 events on this Mac. Launched means the program started.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()

@@ -16,7 +16,7 @@ This compiles the full SwiftUI app, CLI and cleanup fixture in one test executab
 ./Tests/owner-check.sh --window-check
 ```
 
-This opens a temporary app with a private pasteboard and a disposable Keychain service. It checks that closing the vault clears the test clipboard, leaves a menu bar icon, and allows reopening from the menu and Finder. It verifies that the Quit menu item exits the app. The interactive owner checks still quit on window close.
+This opens a temporary app with a private pasteboard and a disposable Keychain service. It checks that closing the vault clears the test clipboard, leaves a menu bar icon, and allows reopening from the menu and Finder. It also tests the Settings shortcut, opening Activity from the menu bar and quitting the app. The interactive owner checks still quit on window close.
 
 ## Signed command check
 
@@ -56,7 +56,7 @@ Each run creates a private temporary **Keydish Owner Check** bundle with a uniqu
 4. **Expiry.** Choose `timer` to check a full 15-minute grant. Keep the script running and let the timer expire without changing permissions or adjusting the clock. The app should indicate expiration and the identical command must need approval again. Choosing `skip` leaves this check pending.
 5. **Signing.** Inspect the signing key in Permissions. It must have no unattended signing or private-key reveal option. Deny the first signature. For the next request, compare the displayed SHA-256 digest to the digest of the synthetic message printed by the script. Approve only if they match. The fixture verifies the signature against the original message and public key. Repeating the same request without a prompt must still require approval.
 6. **Entry repair.** The script makes just the test entry’s index unreadable. Verify the signing key remains available. Choose **Review → Repair**, cancel once and confirm the damaged entry stays blocked. Repeat and authenticate. Verify that the original rules return and the CLI requires fresh approval.
-7. **Settings recovery.** The test fixture removes only the disposable settings record. The CLI must now block access. Switch back to the test app, cancel **Recover Permissions** once, and verify the recovery screen remains. Authenticate on the second attempt. Both entries must remain and agents must be paused. Resume after reviewing Defaults without editing them. The script checks public key continuity, blocked creation and import, and the restored approval requirement.
+7. **Settings recovery.** The test fixture removes only the disposable settings record. The CLI must now block access. Switch back to the test app, cancel **Recover Permissions** once, and verify the recovery screen remains. Authenticate on the second attempt. Both entries must remain and command access must be paused. Review **Settings** without changing anything, then choose **Resume Access**. The script checks public key continuity, blocked creation and import, and the restored approval requirement.
 8. **Hardware coverage.** Repeat on a Mac where Touch ID is unavailable, using a separate test account or suitable hardware. Check that newly created entries offer Mac authentication and complete the same steps. If a previously configured Touch ID only rule is temporarily unavailable, it must deny access without silently accepting a password. Never change enrolled fingerprints on a machine holding real protected entries to simulate this. Mark unavailable hardware scenarios pending.
 
 ### Cleanup and evidence

@@ -275,7 +275,7 @@ struct Preferences: Codable, Equatable {
     var revision = UUID()
 
     func requireActive() throws {
-        guard !paused else { throw denied("Agent access is paused. Resume in the Mac app.") }
+        guard !paused else { throw denied("Command access is paused. Choose Resume Access in Keydish.") }
     }
     var admin: Gate {
         if create == .touch || generate == .touch || defaults.approval == .touch { return .touch }

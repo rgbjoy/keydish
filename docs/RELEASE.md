@@ -63,7 +63,7 @@ Both methods validate the signature, stapled ticket and Gatekeeper assessment, t
 
 Packaging also signs the exact final ZIP and its companion `.appcast.xml` using Sparkle. To include optional plain-text notes, run `./scripts/sign-update.sh build/release/Keydish-VERSION-BUILD.zip notes.txt` before publishing. Never repackage the ZIP or edit the signed XML. Upload the pair together through the private site's Releases tab. The public feed contains metadata and a versioned URL. A buyer code is required to retrieve the ZIP. Do not attach buyer downloads to a public GitHub release. Publish matching source independently with its license intact.
 
-The public release sequence starts at 1.0.0 (build 9) after preview 4.2.0 (build 8). Increment the build number for every release. Sparkle orders updates by build number. Keep the bundle identifier, Keychain service, public signing key and update code account unchanged.
+The public release sequence starts at 1.0.0 (build 9) after preview 4.2.0 (build 8). Increment the build number for every release. Sparkle orders updates by build number. Keep the bundle identifier, Keychain service, public signing key and purchase code account unchanged.
 
 The 4.1.0 build has no updater. Moving to the first update-enabled build requires a manual install. After that, test a full update between two official signed builds on a separate test Mac. Confirm the feed and download signatures, missing and revoked code handling, a successful update, the CLI shortcut and credentials after relaunch. Keep local development and official signing channels separate and follow the [transition guide](RECOVERY.md) for a populated vault.
 

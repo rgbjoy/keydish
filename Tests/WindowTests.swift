@@ -26,6 +26,15 @@ import AppKit
             await waitFor("Open and Quit menu items") {
                 menu.item(withTitle: "Open Keydish") != nil && menu.item(withTitle: "Quit Keydish") != nil
             }
+            guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { exit(1) }
+            appMenu.update()
+            await waitFor("Settings and Activity menu items") {
+                [menu, appMenu].allSatisfy {
+                    $0.item(withTitle: "Settings…") != nil && $0.item(withTitle: "Activity…") != nil
+                }
+            }
+            guard let settings = appMenu.item(withTitle: "Settings…"),
+                  settings.keyEquivalent == ",", settings.keyEquivalentModifierMask.contains(.command) else { exit(1) }
             let panel = NSPanel()
             panel.orderFront(nil)
             panel.close()
@@ -48,6 +57,23 @@ import AppKit
             await waitFor("second close") { app.vaultWindow?.isVisible != true && NSApp.activationPolicy() == .accessory }
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             await waitFor("reopen from Finder", hasVault)
+            appMenu.performActionForItem(at: appMenu.indexOfItem(withTitle: "Settings…"))
+            await waitFor("Settings sheet") { app.panel == .settings && app.vaultWindow?.attachedSheet?.isVisible == true }
+            app.present(.activity)
+            guard app.panel == .settings else { exit(1) }
+            app.panel = nil
+            await waitFor("Settings dismissal") { app.vaultWindow?.attachedSheet == nil }
+            app.vaultWindow?.performClose(nil)
+            await waitFor("close before Activity") { NSApp.activationPolicy() == .accessory }
+            try? await Task.sleep(for: .milliseconds(350))
+            menu.update()
+            menu.performActionForItem(at: menu.indexOfItem(withTitle: "Activity…"))
+            await waitFor("Activity from the menu bar") {
+                hasVault() && app.panel == .activity && app.vaultWindow?.attachedSheet?.isVisible == true
+            }
+            app.panel = nil
+            await waitFor("Activity dismissal") { app.vaultWindow?.attachedSheet == nil }
+            print("Verified Settings shortcut, sheet protection and Activity from the menu bar.")
             print("Verified close, owned clipboard cleanup, menu, single window and Finder reopen.")
             menu.performActionForItem(at: menu.indexOfItem(withTitle: "Quit Keydish"))
             try? await Task.sleep(for: .seconds(2))

@@ -114,7 +114,7 @@ import LocalAuthentication
             pending = needsManualUpdate
             if !checksOnly {
                 throw NSError(domain: "KeydishUpdates", code: 2, userInfo: [
-                    NSLocalizedDescriptionKey: "Enter your update code in the Keydish menu to download this version. Your saved entries are unaffected."])
+                    NSLocalizedDescriptionKey: "Choose Keydish → Purchase Code… and enter the code from your purchase email to download this version. Your saved entries are unaffected."])
             }
             throw NSError(domain: "KeydishUpdates", code: 3, userInfo: [
                 NSLocalizedDescriptionKey: "Keydish \(item.displayVersionString) is available. Rebuild with your original Apple Development identity to keep access to this Mac’s vault. This local copy cannot install official updates."])
@@ -157,7 +157,7 @@ import LocalAuthentication
         if checksOnly {
             let alert = NSAlert()
             alert.messageText = "This copy was built locally"
-            alert.informativeText = "Your update code is for the official download. This copy can check for updates. To keep access to this Mac’s vault, rebuild with the same Apple Development identity."
+            alert.informativeText = "Your purchase code is for the official download. This copy can check for updates. To keep access to this Mac’s vault, rebuild with the same Apple Development identity."
             alert.addButton(withTitle: "OK")
             alert.addButton(withTitle: "Buyer Downloads…")
             if alert.runModal() == .alertSecondButtonReturn, let url = URL(string: endpoint.origin + "/download") {
@@ -166,10 +166,10 @@ import LocalAuthentication
             return
         }
         let prompt = NSAlert()
-        prompt.messageText = "Official updates"
-        prompt.informativeText = "Enter the download code from your receipt. Keydish saves it in your login Keychain and sends it only when downloading an update from \(endpoint.origin). Your vault works without it."
+        prompt.messageText = "Purchase Code"
+        prompt.informativeText = "Enter the code from your purchase email. Keydish saves it in your login Keychain and sends it only when downloading an update from \(endpoint.origin). Your vault works without it."
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 26))
-        field.placeholderString = "Update code"
+        field.placeholderString = "Purchase code"
         prompt.accessoryView = field
         prompt.window.initialFirstResponder = field
         prompt.addButton(withTitle: "Save Code")
@@ -181,7 +181,7 @@ import LocalAuthentication
         case .alertFirstButtonReturn:
             let value = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard UpdateEndpoint.isCode(value) else {
-                report("Check the update code on your receipt and try again.")
+                report("Check the code in your purchase email and try again.")
                 return
             }
             let data = [kSecValueData as String: Data(value.utf8)]
@@ -192,7 +192,7 @@ import LocalAuthentication
             if status == errSecItemNotFound { return }
         default: return
         }
-        if status != errSecSuccess { report("Could not change the update code. Check your login Keychain.") }
+        if status != errSecSuccess { report("Could not change the purchase code. Check your login Keychain.") }
     }
 
     private func report(_ text: String) {
@@ -209,7 +209,7 @@ struct UpdateMenu: View {
         Button(updates.pending ? "Show Available Update…" : "Check for Updates…", action: updates.check)
             .disabled(!updates.ready)
         Toggle("Automatically Check for Updates", isOn: Binding(get: { updates.checks }, set: { updates.setChecks($0) }))
-        if updates.requiresCode { Button("Update Code…", action: updates.editCode) }
+        if updates.requiresCode { Button("Purchase Code…", action: updates.editCode) }
     }
 }
 #endif
