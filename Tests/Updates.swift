@@ -35,7 +35,7 @@ enum UpdateTests {
         }
         precondition(UpdateEndpoint(feed: feed, access: "private") == nil)
 
-        let version = "4.2.0"
+        let version = "1.0.0"
         let path = "/api/download?version=" + version
         let download = buyers.origin + path
         let body = String(repeating: "Az9_-", count: 8) + "xyz"
@@ -73,7 +73,7 @@ enum UpdateTests {
             precondition(!buyers.allows(URL(string: invalid), version: version), invalid)
             check(buyers, invalid)
         }
-        for invalid in ["", "4.2", "v4.2.0", "4.2.0-beta", "4.2.0&next=1"] {
+        for invalid in ["", "1.0", "v1.0.0", "1.0.0-beta", "1.0.0&next=1"] {
             let address = buyers.origin + "/api/download?version=" + invalid
             precondition(!buyers.allows(URL(string: address), version: invalid))
             check(buyers, address, itemVersion: invalid)

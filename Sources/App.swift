@@ -60,18 +60,14 @@ struct EditRequest: Identifiable {
     let entry: Entry?
 }
 
-struct VisibleValue: Identifiable {
-    let id = UUID()
-    let entryID: String
-    let revision: UUID
-    let credential: Credential
-}
-
 @MainActor
 final class Display: ObservableObject {
     @Published private(set) var visible: VisibleValue?
     @Published private(set) var authenticating = false
     @Published var error: String?
+    @Published private(set) var copied: (revision: UUID, username: Bool)?
+    private let clipboard = TimedClipboard(board: .general)
+    private var feedback: Task<Void, Never>?
     private var attempt: LAContext?
     private var timeout: Task<Void, Never>?
 
@@ -88,13 +84,58 @@ final class Display: ObservableObject {
         authenticating = false
     }
 
-    func reveal(_ entry: Entry) {
+    func lock() {
+        cancel()
+        clipboard.clear()
+        feedback?.cancel()
+        copied = nil
+    }
+
+    func copy(_ entry: Entry, username: Bool = false) {
+        guard !authenticating else { return }
+        do {
+            if entry.signing {
+                guard !username else { return }
+                hide()
+                try clipboard.write(KeychainStore.publicKey(entry).base64EncodedString())
+            } else if let visible, visible.entry == entry {
+                try visible.copy(to: clipboard, username: username)
+            } else {
+                guard !username else { return }
+                unlock(entry, forCopy: true)
+                return
+            }
+            didCopy(entry, username: username)
+        } catch {
+            hide()
+            Activity.record("Copy", name: entry.name, project: entry.project, error: error)
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func didCopy(_ entry: Entry, username: Bool = false) {
+        Activity.record(entry.signing ? "Copy public key" : "Copy", name: entry.name, project: entry.project)
+        copied = (entry.revision, username)
+        feedback?.cancel()
+        feedback = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.copied = nil
+        }
+    }
+
+    func reveal(_ entry: Entry) { unlock(entry, forCopy: false) }
+
+    private func unlock(_ entry: Entry, forCopy: Bool) {
         cancel()
         guard !entry.signing else { return }
+        let action = forCopy ? "Copy" : "Reveal"
+        let reason = forCopy
+            ? "Copy \(entry.name) from \(entry.project.displayPath) to this Mac’s clipboard for 15 seconds. Other apps can read it."
+            : "Reveal \(entry.name) in \(entry.project.displayPath) for 15 seconds."
         let context: LAContext
         do { context = try entry.permissions.revealGate.context() }
         catch {
-            Activity.record("Reveal", name: entry.name, project: entry.project, error: error)
+            Activity.record(action, name: entry.name, project: entry.project, error: error)
             self.error = error.localizedDescription
             return
         }
@@ -107,25 +148,31 @@ final class Display: ObservableObject {
             }
             do {
                 guard try await context.evaluatePolicy(entry.permissions.revealGate.policy,
-                    localizedReason: "Reveal \(entry.name) in \(entry.project.displayPath) for 15 seconds.") else { return }
+                    localizedReason: reason) else { return }
                 // Wait briefly for the system authentication panel to hand focus back.
                 for _ in 0..<8 where !NSApp.isActive || NSApp.keyWindow == nil {
                     try await Task.sleep(for: .milliseconds(100))
                 }
                 guard attempt === context, NSApp.isActive, NSApp.keyWindow != nil else { return }
-                visible = VisibleValue(entryID: entry.id, revision: entry.revision, credential: try KeychainStore.load(entry, context: context))
-                Activity.record("Reveal", name: entry.name, project: entry.project)
-                timeout = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                let value = try VisibleValue(entry: entry, credential: KeychainStore.load(entry, context: context))
+                if forCopy {
+                    try value.copy(to: clipboard, username: false)
+                    didCopy(entry)
+                    return
+                }
+                visible = value
+                Activity.record(action, name: entry.name, project: entry.project)
+                timeout = Task { @MainActor [weak self, expires = value.expires] in
+                    do { try await Task.sleep(until: expires, clock: .continuous) } catch { return }
                     self?.hide()
                 }
             } catch let failure as LAError {
-                Activity.record("Reveal", name: entry.name, project: entry.project, error: failure)
+                Activity.record(action, name: entry.name, project: entry.project, error: failure)
                 if attempt === context && ![.userCancel, .appCancel, .systemCancel].contains(failure.code) {
                     self.error = "Authentication failed. The value is still hidden."
                 }
             } catch {
-                Activity.record("Reveal", name: entry.name, project: entry.project, error: error)
+                Activity.record(action, name: entry.name, project: entry.project, error: error)
                 if attempt === context { self.error = error.localizedDescription }
             }
         }
@@ -458,12 +505,14 @@ struct KeydishView: View {
         .frame(minWidth: 650, minHeight: 365)
         .disabled(busy)
         .onAppear { refresh() }
-        .onDisappear { display.cancel() }
+        .onDisappear { display.lock() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in display.lock() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in display.hide() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in display.hide() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in display.cancel() }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in display.cancel() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in display.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in display.lock() }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in display.lock() }
         .onReceive(DistributedNotificationCenter.default().publisher(for: KeychainStore.changed)) { _ in
             display.cancel()
             refresh()
@@ -491,18 +540,49 @@ struct KeydishView: View {
         }
     }
 
+    private func copyButton(_ entry: Entry, value: String? = nil, username: Bool = false) -> some View {
+        let gate = entry.permissions.revealGate
+        let copied = display.copied?.revision == entry.revision && display.copied?.username == username
+        let field = entry.signing ? "public key" : username ? "username" : entry.isLogin ? "password" : "secret"
+        let label = "Copy \(field) for \(entry.name)"
+        let rule = entry.signing ? "Public key only" : gate.label
+        return Button { display.copy(entry, username: username) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: value ?? entry.name)
+                    .font(.system(.body, design: .monospaced).weight(value == nil ? .medium : .regular))
+                    .lineLimit(value == nil ? 1 : nil).truncationMode(.middle)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(copied ? Color.green : Color.secondary)
+                    .frame(width: 16)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(display.authenticating)
+        .accessibilityLabel(label)
+        .accessibilityValue(copied ? "Copied" : "")
+        .help(copied ? "Copied for 15 seconds" : "\(label) · \(rule) · 15 seconds")
+    }
+
     @ViewBuilder private func row(_ entry: Entry) -> some View {
-        let shown = display.visible?.entryID == entry.id && display.visible?.revision == entry.revision
+        let shown = display.visible?.entry == entry
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: entry.icon).font(.system(size: 17, weight: .medium))
                     .foregroundStyle(.tint).frame(width: 34, height: 34)
                     .background(.tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(entry.name).font(.system(.body, design: .monospaced).weight(.medium))
-                        .lineLimit(1).truncationMode(.middle).help(entry.name)
+                    if entry.signing || entry.permissions.revealGate != .deny {
+                        copyButton(entry)
+                    } else {
+                        Text(verbatim: entry.name)
+                            .font(.system(.body, design: .monospaced).weight(.medium))
+                            .lineLimit(1).truncationMode(.middle).help("Copy disabled for \(entry.name)")
+                    }
                     let limits = entry.permissions.summary(login: entry.isLogin)
-                    let subtitle = [entry.project.displayPath, entry.kind, limits].filter { !$0.isEmpty }.joined(separator: "  ·  ")
+                    let subtitle = [entry.project.displayPath, entry.signing ? "Signing key · Copies public key" : entry.kind, limits].filter { !$0.isEmpty }.joined(separator: "  ·  ")
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                         .help(entry.project.description + "  " + limits)
                 }
@@ -543,10 +623,10 @@ struct KeydishView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
                         if let username = item.credential.username {
-                            Text(verbatim: username)
+                            copyButton(entry, value: username, username: true)
                             Divider()
                         }
-                        Text(verbatim: item.credential.value)
+                        copyButton(entry, value: item.credential.value)
                     }.font(.system(.body, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }

@@ -27,7 +27,7 @@ keydish run --env API_TOKEN=NAME -- /absolute/path/to/tool ARGS
 keydish --global run --user LOGIN=NAME --env PASSWORD=NAME -- /absolute/path/to/tool ARGS
 ```
 
-Use `check` with the exact `run` arguments for a preview. Never spend a one-run grant on a dummy command. With Trusted command, the owner can approve once or remember an exact invocation. In Keydish 4.1 the same direct parent process can repeat the exact request for up to 15 minutes. A new shell can require another approval. One run, Time limit and Unattended can be used by any matching process running as this user. Do not suggest remembering a shell or a command running untrusted code.
+Use `check` with the exact `run` arguments for a preview. Never spend a one-run grant on a dummy command. With Trusted command, the owner can approve once or remember an exact invocation. The same direct parent process can repeat the exact request for up to 15 minutes. A new shell can require another approval. One run, Time limit and Unattended can be used by any matching process running as this user. Do not suggest remembering a shell or a command running untrusted code.
 
 For automation use `keydish --no-prompt run …`. Before launch, status 5 means blocked and 6 requires the owner's review in the native dialog. Respect denials, pauses, limits and expired grants. If permissions need recovery, stop and let the owner recover them in the Mac app. Never approve for the owner. After launch the child supplies the exit code.
 

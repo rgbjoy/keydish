@@ -33,7 +33,12 @@ command_path="$HOME/.local/bin/keydish"
 exe="$personal/Contents/MacOS/keydish"
 [[ $# -le 1 ]] || fail 'Use one install option.'
 mode="${1:-install}"
-[[ "$(version "$source_app" CFBundleShortVersionString)" == 4.* ]] || fail 'Expected a version 4 build.'
+# Keydish's public numbering restarted after preview 4.2.0 (build 8). Its
+# signed bundle identity, build sequence and v4 vault all stayed the same.
+new_version="$(version "$source_app" CFBundleShortVersionString)"
+new="$(version "$source_app" CFBundleVersion)"
+[[ "$new_version" =~ ^1\.[0-9]+\.[0-9]+$ && "$new" =~ ^[1-9][0-9]*$ && "$new" -ge 9 ]] ||
+    fail 'Expected Keydish 1.x build 9 or later.'
 if [[ -L "$command_path" ]]; then
     [[ "$(readlink "$command_path")" == "$exe" ]] || fail 'A different keydish shortcut already exists.'
 elif [[ -e "$command_path" ]]; then
@@ -53,15 +58,18 @@ case "$mode" in
     install) ;;
     --upgrade)
         previous="$installed"
-        case "$(version "$previous" CFBundleShortVersionString)" in
+        old_version="$(version "$previous" CFBundleShortVersionString)"
+        case "$old_version" in
             2.*|3.*) fail 'Keep the old client for data recovery. Only an empty vault can use --upgrade-empty-v2 or --upgrade-empty-v3.' ;;
         esac
         keydish_verify "$previous" "$identity" ||
             fail 'The installed app must match the local certificate or the same notarized Developer ID team. Keep the existing client for recovery.'
         old="$(version "$previous" CFBundleVersion)"
-        new="$(version "$source_app" CFBundleVersion)"
-        [[ "$(version "$previous" CFBundleShortVersionString)" == 4.* &&
-           "$old" =~ ^[0-9]+$ && "$new" =~ ^[0-9]+$ && "$new" -gt "$old" ]] || fail 'Expecting a newer v4 build.'
+        [[ "$old" =~ ^[1-9][0-9]*$ &&
+           ( ( "$old_version" =~ ^4\.[0-9]+\.[0-9]+$ && "$old" -lt 9 ) ||
+             ( "$old_version" =~ ^1\.[0-9]+\.[0-9]+$ && "$old" -ge 9 ) ) ]] ||
+            fail 'Expected an installed Keydish 4.x preview or 1.x release.'
+        [[ "$new" -gt "$old" ]] || fail 'Expected a newer Keydish build.'
         ;;
     --upgrade-empty-v2|--upgrade-empty-v3)
         previous="$installed"
@@ -107,10 +115,8 @@ finish() {
 trap finish EXIT
 /usr/bin/ditto "$source_app" "$work/new.app"
 keydish_verify "$work/new.app" "$identity"
-[[ "$(version "$work/new.app" CFBundleShortVersionString)" == 4.* ]] || fail 'Expected a version 4 build.'
-if [[ "$mode" == --upgrade ]]; then
-    [[ "$(version "$work/new.app" CFBundleVersion)" == "$new" ]] || fail 'Build changed during staging.'
-fi
+[[ "$(version "$work/new.app" CFBundleShortVersionString)" == "$new_version" &&
+   "$(version "$work/new.app" CFBundleVersion)" == "$new" ]] || fail 'Build changed during staging.'
 "$work/new.app/Contents/MacOS/keydish" --no-prompt doctor >/dev/null
 if [[ -n "$previous" ]]; then
     # Check running executables. Desktop helpers can keep a read-only file handle open.

@@ -339,9 +339,13 @@ enum KeychainStore {
         return box
     }
 
+    static func checkCurrent(_ entry: Entry) throws {
+        _ = try record(for: entry)
+    }
+
     static func publicKey(_ entry: Entry) throws -> Data {
         guard entry.signing, let key = entry.publicKey else { throw conflict }
-        _ = try record(for: entry)
+        try checkCurrent(entry)
         return key
     }
 

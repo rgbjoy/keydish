@@ -107,7 +107,7 @@ struct Editor: View {
                         if signing {
                             Label("Signing only", systemImage: "signature")
                         } else {
-                            Label("Reveal · \(rules.revealGate.label)", systemImage: rules.revealGate == .touch ? "touchid" : "lock")
+                            Label("Reveal and copy · \(rules.revealGate.label)", systemImage: rules.revealGate == .touch ? "touchid" : "lock")
                         }
                         Spacer()
                         Button("More Permissions…") { customize = true }

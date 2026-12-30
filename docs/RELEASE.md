@@ -60,13 +60,15 @@ Both methods validate the signature, stapled ticket and Gatekeeper assessment, t
 
 Packaging also signs the exact final ZIP and its companion `.appcast.xml` using Sparkle. To include optional plain-text notes, run `./scripts/sign-update.sh build/release/Keydish-VERSION-BUILD.zip notes.txt` before publishing. Never repackage the ZIP or edit the signed XML. Upload the pair together through the private site's Releases tab. The public feed contains metadata and a versioned URL. A buyer code is required to retrieve the ZIP. Do not attach buyer downloads to a public GitHub release. Publish matching source independently with its license intact.
 
+The public release sequence starts at 1.0.0 (build 9) after preview 4.2.0 (build 8). Increment the build number for every release. Sparkle orders updates by build number. Keep the bundle identifier, Keychain service, public signing key and update code account unchanged.
+
 The 4.1.0 build has no updater. Moving to the first update-enabled build requires a manual install. After that, test a full update between two official signed builds on a separate test Mac. Confirm the feed and download signatures, missing and revoked code handling, a successful update, the CLI shortcut and credentials after relaunch. Keep local development and official signing channels separate and follow the [transition guide](RECOVERY.md) for a populated vault.
 
 Before publishing, test a downloaded copy with quarantine intact on a separate test Mac or user account. Exercise first launch, the [owner checks](OWNER-CHECK.md), an upgrade from the previous public release and recovery using disposable entries. Include a Mac without enrolled Touch ID. Record OS versions, build numbers, signer, test results and unresolved failures. Test a renewed Developer ID certificate against the previous public signer before relying on continuity.
 
 ## Install an extracted public app
 
-Run the installer from trusted Keydish source. Quit the installed app first. Choose the first command for a new install or the second for a newer public v4 release.
+Run the installer from trusted Keydish source. Quit the installed app first. Choose the first command for a new install or the second for a newer official build.
 
 ```sh
 ./install.sh --prebuilt "$HOME/Downloads/Keydish.app"

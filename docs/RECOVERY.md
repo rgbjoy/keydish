@@ -30,6 +30,6 @@ On a lost Mac, revoke affected credentials at their providers using your indepen
 
 ## Upgrading a populated v2 or v3 installation
 
-Keep the original client and CLI in place. Build the new version from trusted source in a separate directory. Version 4 uses a different Keychain service. Use the new app from its build directory and its own `Contents/MacOS/keydish` executable by absolute path while you follow the replacement steps above. Avoid running both apps simultaneously. Check the version and location before each operation. Do not run the empty-store installers against a populated vault.
+Keep the original client and CLI in place. Build the new version from trusted source in a separate directory. Keydish 1.x retains the 4.x preview’s Keychain service, separate from the older v2 and v3 services. Use the new app from its build directory and its own `Contents/MacOS/keydish` executable by absolute path while you follow the replacement steps above. Avoid running both apps simultaneously. Check the version and location before each operation. Do not run the empty-store installers against a populated vault.
 
 Once the replacements are independently verified, quit both apps. Archive the previous signed app intact and preserve your recovery materials. The existing CLI shortcut can be reused only if it already points at the documented personal installation path. The normal installer refuses conflicting shortcuts or an existing destination. Keep the old entries until you have confirmed the transition. Never erase Keychain items to satisfy an installer check.

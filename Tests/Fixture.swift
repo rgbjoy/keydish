@@ -53,6 +53,10 @@ enum Fixture {
         }
         let previous = try KeychainStore.preferences()
         switch args[1] {
+        #if KEYDISH_CLIPBOARD_TESTS
+        case "clipboard-tests":
+            try clipboardTests()
+        #endif
         case "recovery-tests":
             try recoveryTests()
         case "owner-repair":

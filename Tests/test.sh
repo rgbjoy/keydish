@@ -13,9 +13,11 @@ cleanup() {
     exit "$result"
 }
 trap cleanup EXIT
-/usr/bin/swiftc -DKEYDISH_TESTS -swift-version 5 -enable-bare-slash-regex -target arm64-apple-macosx15.0 \
-    Sources/{KeychainStore,Permissions,Command,Runner,Approval,Project,LocalKeys,Activity,ProtectedValue}.swift Tests/{Fixture,Recovery}.swift -o "$tool"
+/usr/bin/swiftc -DKEYDISH_TESTS -DKEYDISH_CLIPBOARD_TESTS -swift-version 5 -enable-bare-slash-regex -target arm64-apple-macosx15.0 \
+    Sources/{KeychainStore,Permissions,Command,Runner,Approval,Project,LocalKeys,Activity,ProtectedValue,Clipboard}.swift Tests/{Fixture,Recovery,ClipboardTests}.swift -o "$tool"
 /usr/bin/codesign --force --sign - --options runtime --timestamp=none --identifier com.rgbjoy.keydish.fixture "$tool"
+"$tool" fixture clipboard-tests
+"$tool" fixture clear
 "$tool" fixture policy-tests
 "$tool" fixture store-check
 "$tool" fixture missing-settings

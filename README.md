@@ -8,7 +8,9 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 4.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [4.2.0 source](https://github.com/rgbjoy/keydish/tree/v4.2.0) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.0 source](https://github.com/rgbjoy/keydish/tree/v1.0.0) for the matching release. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+
+Keydish 1.0.0 (build 9) follows the 4.2.0 developer preview (build 8). The public version starts at 1.0. The build number, vault format and buyer codes continue from the preview. Existing buyers get the update with their original code.
 
 The receipt code authorizes downloads only. In an official build, choose **Keydish → Update Code…** to save or remove it. **Check for Updates…** checks manually. On the second launch, Sparkle offers automatic checks and optional automatic installation. You can turn checks off in the Keydish menu.
 
@@ -44,7 +46,11 @@ The **Remembered** filter shows saved commands, including ended approvals. Open 
 
 Every mode starts with a minimal environment. Only explicit bindings are added. The program gets closed standard input unless you select a secret for it. Prefer standard input when possible.
 
-Global entries ask every time by default. Signing always needs owner approval. **Defaults** controls project and global access independently, plus separate permissions to generate keys and store supplied values. New entries require approval to replace or remove. Human reveal uses Touch ID on supported Macs, and hides again after 15 seconds or loss of focus. Choose Mac authentication or disable reveal per entry.
+Global entries ask every time by default. Signing always needs owner approval. **Defaults** controls project and global access independently, plus separate permissions to generate keys and store supplied values. New entries require approval to replace or remove. **Reveal and copy** uses Touch ID on supported Macs. Choose Mac authentication or disable both actions per entry.
+
+Click an entry name or the overlapping pages icon to copy its secret or password without showing it. For a signing key this copies only the public key. **Reveal** shows a value for 15 seconds or until focus changes. While it is visible, click the username or value to copy that field.
+
+Keydish marks copies as confidential and temporary, requests a local Mac clipboard and clears its own copy after 15 seconds or on normal quit. Copying something else first leaves the new clipboard contents intact. Other apps can read or retain clipboard data, and a forced quit can prevent cleanup. Prefer direct delivery to a trusted command for sensitive work.
 
 | Other modes | Behavior |
 | --- | --- |
@@ -77,7 +83,7 @@ Keydish creates an Ed25519 signing key and signs the exact input bytes locally, 
 ## What the controls protect
 
 - Your Mac’s Secure Enclave protects the key used to decrypt each value. **App only**, **Ask every time** and unapproved **Trusted command** entries require owner authentication to open. If Touch ID is the storage rule, changing enrolled fingerprints can permanently lock that value. Keys are tied to this Mac. Keep a separate recovery method.
-- Remembered commands, unspent grants, timed access and unattended access permit decryption without a fingerprint. Keydish enforces expiry and scope. An expired grant can still have a device key without a presence requirement until the entry is saved again. Starting in 4.1, spending a one-run grant reseals the value under owner authentication before launch. Reveal always follows its own rule.
+- Remembered commands, unspent grants, timed access and unattended access permit decryption without a fingerprint. Keydish enforces expiry and scope. An expired grant can still have a device key without a presence requirement until the entry is saved again. Spending a one-run grant reseals the value under owner authentication before launch. Reveal and copy always follow their own rule.
 - Keydish itself works offline. **A program launched with a secret receives the real value** and can save or send it. Output filtering masks exact values on standard output and error. It cannot reliably catch transformed or partial data. Environment variables can reach child processes.
 - Projects separate names and approvals. A process running as you can change folders. The parent check uses the process ID and start time. Several agents may share a parent. Keydish cannot identify the individual agent. Trusting an invocation does not pin a script, its dependencies, hooks or project files. Avoid remembering shells or tools that run untrusted code.
 - Use narrowly scoped, revocable credentials. Pause, expiry and deletion cannot recall secrets already delivered. Deleting a local copy does not revoke the provider's credential. Keychain access outside the app is governed by macOS.
@@ -101,11 +107,11 @@ open "$HOME/Applications/Keydish.app"
 
 The installer links `~/.local/bin/keydish`. Add that folder to PATH and point agents at the [shared skill](skills/keydish/SKILL.md). The tests use a unique disposable Keychain service. To exercise the tests offline on macOS, run `sandbox-exec -p '(version 1)(allow default)(deny network*)' ./Tests/test.sh`.
 
-**Upgrading from v4.** Quit Keydish. Use `./install.sh --upgrade` for a newer local build signed with the same certificate. The installer archives the previous app and attempts rollback on failure. Upgrading from 4.0 ends indefinite command approvals. Older automatic signing policies must be reviewed in Permissions and saved as **Ask every time** before signing. Never run older clients alongside 4.1. They enforce their own policies.
+**Upgrading from a 4.x preview or 1.x build.** Quit Keydish. Use `./install.sh --upgrade` for a newer local build signed with the same certificate. The installer archives the previous app and attempts rollback on failure. Upgrading from 4.0 ends indefinite command approvals. Older automatic signing policies must be reviewed in Permissions and saved as **Ask every time** before signing. Avoid running older clients alongside the new app. They enforce their own policies.
 
 **Older versions.** Use `--upgrade-empty-v2` or `--upgrade-empty-v3` only with the matching empty version, or `--upgrade-empty-v1` for an empty Agent Vault prototype. For a populated vault follow the [transition guide](docs/RECOVERY.md). No credentials are automatically transferred.
 
-**Verification.** Run `./Tests/upgrade.sh /path/to/trusted-previous-v4-source` to compare two versions in both directions using disposable data. Without an argument it tests two builds of this version. The [guided owner check](docs/OWNER-CHECK.md) covers actual prompts and recovery. See the [distribution guide](docs/RELEASE.md) for testing and installing a notarized package. A locally signed preview has no public notarization or independent security certification.
+**Verification.** Run `./Tests/upgrade.sh /path/to/trusted-previous-source` to compare two versions in both directions using disposable data. Without an argument it tests two builds of this version. The [guided owner check](docs/OWNER-CHECK.md) covers actual prompts and recovery. See the [distribution guide](docs/RELEASE.md) for testing and installing a notarized package. A locally signed preview has no public notarization or independent security certification.
 
 ## Contributing
 

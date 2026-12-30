@@ -124,9 +124,11 @@ struct PermissionEditor: View {
             }
             LabeledContent("Program") { Text(verbatim: grant.path).textSelection(.enabled) }
             LabeledContent("Folder") { Text(verbatim: scope.folder).textSelection(.enabled) }
-            LabeledContent("Parent process") { Text("PID \(scope.parent.pid)") }
+            LabeledContent("Parent process") { Text(verbatim: "PID \(scope.parent.pid)") }
             LabeledContent("Request") {
-                Text("\(scope.argumentCount) arguments · \(scope.variableCount) variables\(scope.usesInput ? " · stdin" : "")")
+                let arguments = scope.argumentCount == 1 ? "1 argument" : "\(scope.argumentCount) arguments"
+                let variables = scope.variableCount == 1 ? "1 variable" : "\(scope.variableCount) variables"
+                Text(verbatim: "\(arguments) · \(variables)\(scope.usesInput ? " · stdin" : "")")
             }
             Text("Arguments stay private. Only the same parent process can repeat the exact command. Changes to project scripts or dependencies may change what it does.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -225,7 +227,7 @@ struct PermissionEditor: View {
                 }
                 if !signing {
                     Section("In the Mac app") {
-                        GatePicker(title: "Reveal value", selection: $rules.reveal, options: [.touch, .mac, .deny])
+                        GatePicker(title: "Reveal and copy", selection: $rules.reveal, options: [.touch, .mac, .deny])
                         Text(rules.revealGate != rules.reveal ? "Touch ID is also required by the command approval rule." :
                              "Mac authentication accepts your password or a supported unlock method. Saved rules require authentication to change.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

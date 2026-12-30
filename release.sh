@@ -43,7 +43,10 @@ app="$stage/Keydish.app"
 candidate=build/candidate/Keydish.app
 version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw Info.plist)"
 number="$(/usr/bin/plutil -extract CFBundleVersion raw Info.plist)"
-[[ "$version" =~ ^4\.[0-9]+\.[0-9]+$ && "$number" =~ ^[0-9]+$ ]] || fail 'Invalid release version.'
+# The public version starts at 1.0.0, after the last preview (4.2.0, build 8).
+# Sparkle orders updates by CFBundleVersion, which must continue increasing.
+[[ "$version" =~ ^1\.[0-9]+\.[0-9]+$ && "$number" =~ ^[1-9][0-9]*$ && "$number" -ge 9 ]] ||
+    fail 'Expected a Keydish 1.x release with build number 9 or later.'
 archive="Keydish-$version-$number.zip"
 cloud="$PWD/build/cloud/Keydish-$version-$number"
 

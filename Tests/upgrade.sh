@@ -1,9 +1,9 @@
 #!/bin/bash
-# Optional argument is a trusted prior v4 source snapshot with its own fixture.
+# Optional argument is a trusted prior Keydish source snapshot with its own fixture.
 # Both clients use a new test service and the same local signing certificate.
 set -euo pipefail
 umask 077
-[[ $# -le 1 ]] || { echo 'Usage: ./Tests/upgrade.sh [older-v4-source-directory]' >&2; exit 2; }
+[[ $# -le 1 ]] || { echo 'Usage: ./Tests/upgrade.sh [older-keydish-source-directory]' >&2; exit 2; }
 prior=""
 if [[ $# == 1 ]]; then prior="$(cd "$1" && pwd -P)"; fi
 cd "$(dirname "$0")/.."
@@ -38,12 +38,15 @@ legacy=0
 if [[ -n "$prior" ]]; then
     old_version="$(plutil -extract CFBundleShortVersionString raw "$prior/Info.plist")"
     old_build="$(plutil -extract CFBundleVersion raw "$prior/Info.plist")"
-    [[ "$old_version" == 4.* && "$old_build" =~ ^[0-9]+$ && "$old_build" -lt "$(plutil -extract CFBundleVersion raw Info.plist)" ]] ||
-        { echo 'Expected an older v4 source snapshot.' >&2; exit 1; }
+    [[ "$(plutil -extract CFBundleIdentifier raw "$prior/Info.plist")" == com.rgbjoy.keydish &&
+       "$old_build" =~ ^[1-9][0-9]*$ && "$old_build" -lt "$(plutil -extract CFBundleVersion raw Info.plist)" &&
+       ( ( "$old_version" =~ ^4\.[0-9]+\.[0-9]+$ && "$old_build" -lt 9 ) ||
+         ( "$old_version" =~ ^1\.[0-9]+\.[0-9]+$ && "$old_build" -ge 9 ) ) ]] ||
+        { echo 'Expected a prior Keydish 4.x preview or 1.x release.' >&2; exit 1; }
     if [[ "$old_version" == 4.0.* ]]; then legacy=1; fi
     echo "Testing from $old_version build $old_build."
 else
-    echo "Same-source rebuild check. Pass an older v4 source directory to test an actual upgrade."
+    echo "Same-source rebuild check. Pass a prior Keydish source directory to test an actual upgrade."
 fi
 compile old -Onone "${prior:-$PWD}"
 compile new -O "$PWD"
