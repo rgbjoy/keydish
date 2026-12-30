@@ -69,10 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         Button("Settings…", systemImage: "gearshape") { self.present(.settings) }
             .keyboardShortcut(",")
         Divider()
+        Button("About Keydish") { KeydishAboutPanel.show() }
         #if KEYDISH_UPDATES && !KEYDISH_TESTS
         UpdateMenu(updates: updates)
-        Divider()
         #endif
+        Divider()
         Button("Quit Keydish") { NSApp.terminate(nil) }.keyboardShortcut("q")
     }
 
@@ -124,6 +125,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 }
 
+private enum KeydishAboutPanel {
+    @MainActor static func show() {
+        let sites = ["keydish.app", "rgbjoy.com"]
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let credits = NSMutableAttributedString(string: sites.joined(separator: "\n"),
+                                               attributes: [.paragraphStyle: style])
+        for site in sites {
+            let range = (credits.string as NSString).range(of: site)
+            credits.addAttributes([.link: URL(string: "https://\(site)")!, .foregroundColor: NSColor.linkColor],
+                                  range: range)
+        }
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+    }
+}
+
 private struct VaultWindow: NSViewRepresentable {
     @Environment(\.openWindow) private var openWindow
     let delegate: AppDelegate
@@ -156,17 +174,18 @@ struct KeydishApp: App {
             .windowResizability(.contentMinSize)
             .restorationBehavior(.disabled)
             .commands {
+                CommandGroup(replacing: .appInfo) {
+                    Button("About Keydish") { KeydishAboutPanel.show() }
+                    #if KEYDISH_UPDATES && !KEYDISH_TESTS
+                    UpdateMenu(updates: delegate.updates)
+                    #endif
+                }
                 CommandGroup(replacing: .newItem) {}
                 CommandGroup(replacing: .appSettings) {
                     Button("Settings…", systemImage: "gearshape") { delegate.present(.settings) }
                         .keyboardShortcut(",")
                     Button("Activity…", systemImage: "clock.arrow.circlepath") { delegate.present(.activity) }
                 }
-                #if KEYDISH_UPDATES && !KEYDISH_TESTS
-                CommandGroup(after: .appInfo) {
-                    UpdateMenu(updates: delegate.updates)
-                }
-                #endif
             }
     }
 }

@@ -8,7 +8,7 @@ Keydish is a developer preview for Apple silicon Macs running macOS 15 or later.
 
 The full Mac app and CLI are [MIT licensed](LICENSE). Build them for free with `./build.sh`. By default this build omits Sparkle and does not check for updates.
 
-The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.2 source](https://github.com/rgbjoy/keydish/tree/v1.0.2) or [earlier tags](https://github.com/rgbjoy/keydish/tags) for your version. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
+The [official Mac build](https://keydish.app) is a **$19 one-time purchase** that includes the Developer ID signed, notarized app and all 1.x updates. [Download your purchase](https://keydish.app/download) with the code sent to your checkout email. See the [1.0.3 source](https://github.com/rgbjoy/keydish/tree/v1.0.3) or [earlier tags](https://github.com/rgbjoy/keydish/tags) for your version. If you already use a locally signed copy, keep it available and read the [recovery guide](docs/RECOVERY.md) before switching.
 
 Keydish 1.0.0 (build 9) follows the 4.2.0 developer preview (build 8). The public version starts at 1.0. The build number, vault format and buyer codes continue from the preview. Existing buyers get the update with their original code.
 

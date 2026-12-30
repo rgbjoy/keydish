@@ -19,6 +19,29 @@ import AppKit
             @MainActor func hasVault() -> Bool {
                 app.vaultWindow?.isVisible == true && app.display != nil && NSApp.activationPolicy() == .regular
             }
+            @MainActor func hasAboutLinks(_ view: NSView) -> Bool {
+                if let text = (view as? NSTextView)?.textStorage,
+                   text.string == "keydish.app\nrgbjoy.com" {
+                    return ["keydish.app", "rgbjoy.com"].allSatisfy { site in
+                        let range = (text.string as NSString).range(of: site)
+                        let url = text.attribute(.link, at: range.location, effectiveRange: nil) as? URL
+                        return url?.absoluteString == "https://\(site)"
+                    }
+                }
+                return view.subviews.contains(where: hasAboutLinks)
+            }
+            @MainActor func checkAbout(_ menu: NSMenu) async {
+                menu.update()
+                guard menu.items.filter({ $0.title == "About Keydish" }).count == 1 else { exit(1) }
+                menu.performActionForItem(at: menu.indexOfItem(withTitle: "About Keydish"))
+                var panel: NSWindow?
+                await waitFor("About panel links") {
+                    panel = NSApp.windows.first { $0.isVisible && $0.contentView.map(hasAboutLinks) == true }
+                    return panel != nil
+                }
+                panel?.close()
+                await waitFor("About dismissal") { panel?.isVisible != true }
+            }
             await waitFor("launch", hasVault)
             guard let item = app.statusItem, let menu = item.menu, item.button?.image != nil,
                   let window = app.vaultWindow, let display = app.display else { exit(1) }
@@ -35,9 +58,7 @@ import AppKit
             }
             guard let settings = appMenu.item(withTitle: "Settings…"),
                   settings.keyEquivalent == ",", settings.keyEquivalentModifierMask.contains(.command) else { exit(1) }
-            let panel = NSPanel()
-            panel.orderFront(nil)
-            panel.close()
+            await checkAbout(appMenu)
             guard hasVault() else { exit(1) }
             do { try display.clipboard.write("disposable") } catch { exit(1) }
             guard board.string(forType: .string) == "disposable" else { exit(1) }
@@ -48,6 +69,9 @@ import AppKit
             guard board.string(forType: .string) == nil else { exit(1) }
             board.releaseGlobally()
             try? await Task.sleep(for: .milliseconds(350))
+            await checkAbout(menu)
+            guard !window.isVisible && NSApp.activationPolicy() == .accessory else { exit(1) }
+            print("Verified both About links from the app and menu bar with the vault open and closed.")
             menu.update()
             menu.performActionForItem(at: menu.indexOfItem(withTitle: "Open Keydish"))
             await waitFor("open from status menu", hasVault)
